@@ -2,7 +2,14 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffd84d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bitácora Silvia">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="assets/icon-192.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <title>Bitácora de la Maestra Silvia Telleria · 2027</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -88,12 +95,12 @@
   <nav class="bimestres" id="bimTabs"></nav>
 
   <nav class="tabs">
-    <button data-view="grades" class="tab active">📒 Calificaciones</button>
-    <button data-view="students" class="tab">🧒 Estudiantes</button>
-    <button data-view="setup" class="tab">⚖️ Porcentajes</button>
-    <button data-view="log" class="tab">📝 Bitácora</button>
-    <button data-view="reminders" class="tab">⏰ Recordatorios <span id="remCount" class="count hidden"></span></button>
-    <button data-view="files" class="tab">💾 Archivos / Excel / Word</button>
+    <button data-view="grades" class="tab active"><span class="ico">📒</span><span class="lbl">Calificaciones</span><span class="lbl-s">Notas</span></button>
+    <button data-view="students" class="tab"><span class="ico">🧒</span><span class="lbl">Estudiantes</span><span class="lbl-s">Alumnos</span></button>
+    <button data-view="setup" class="tab"><span class="ico">⚖️</span><span class="lbl">Porcentajes</span><span class="lbl-s">Ajustes</span></button>
+    <button data-view="log" class="tab"><span class="ico">📝</span><span class="lbl">Bitácora</span><span class="lbl-s">Bitácora</span></button>
+    <button data-view="reminders" class="tab"><span class="ico">⏰</span><span class="lbl">Recordatorios</span><span class="lbl-s">Avisos</span><span id="remCount" class="count hidden"></span></button>
+    <button data-view="files" class="tab"><span class="ico">💾</span><span class="lbl">Archivos / Excel / Word</span><span class="lbl-s">Archivos</span></button>
   </nav>
 
   <main id="view" class="view"></main>

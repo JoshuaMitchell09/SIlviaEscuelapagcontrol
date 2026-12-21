@@ -155,7 +155,8 @@ const Walker = (() => {
   let el, svg, bubble, textEl, goBtn;
   let x = -140, dir = 1, target = 200, state = "idle", last = 0, timer = null, idx = 0, started = false, current = null;
   const SPEED = 70; // px/seg
-  const WIDTH = 110;
+  const WIDTH_BASE = 110;
+  let WIDTH = WIDTH_BASE;
   let enabled = localStorage.getItem("silvia-walker") !== "0";
 
   function mount() {
@@ -204,17 +205,32 @@ const Walker = (() => {
     textEl.textContent = msg.text;
     goBtn.classList.toggle("hidden", !msg.go);
     bubble.classList.remove("hidden");
-    // que el globo no se salga de la pantalla
-    bubble.classList.toggle("left", x > window.innerWidth - 320);
+    requestAnimationFrame(placeBubble);
+    placeBubble();
     Sounds.play("tweet");
     clearTimeout(timer);
     timer = setTimeout(() => { hideBubble(); walkSomewhere(); }, msg.go ? 11000 : 7000);
+  }
+
+  // que el globo nunca se salga de la pantalla (también en celular)
+  function placeBubble() {
+    if (bubble.classList.contains("hidden")) return;
+    const bw = bubble.offsetWidth || 260;
+    const wW = el.offsetWidth || WIDTH;
+    const vw = window.innerWidth;
+    let left = wW * 0.4; // a la derecha de la cabeza
+    left = Math.min(left, vw - 12 - bw - x);
+    left = Math.max(left, 12 - x);
+    bubble.style.left = left + "px";
+    const arrow = Math.min(bw - 34, Math.max(14, wW * 0.5 - left - 10));
+    bubble.style.setProperty("--arrow", arrow + "px");
   }
 
   function hideBubble() { bubble.classList.add("hidden"); el.classList.remove("waving"); }
 
   function walkSomewhere() {
     clearTimeout(timer);
+    WIDTH = el.offsetWidth || WIDTH_BASE;
     const max = window.innerWidth - WIDTH - 10;
     // a veces sale de la pantalla y vuelve a entrar por el otro lado
     if (Math.random() < 0.2) target = dir > 0 ? window.innerWidth + 40 : -WIDTH - 40;
