@@ -352,3 +352,6 @@ body{background:#e9f5df}
 .rem-list .due{font-size:14px;padding:0 8px;border:2px solid var(--ink);border-radius:8px;background:#eee}
 .rem-list .due.late{background:#ffb3a8}.rem-list .due.today{background:var(--yellow)}
 .rem-list input[type=checkbox]{width:22px;height:22px}
+.cal-status{font-size:16px;color:#2c5d8a}
+.nat-box{margin-top:14px;padding:10px 14px;border:3px dashed var(--ink);border-radius:12px;background:#fff4e6}
+input.nat{width:70px}

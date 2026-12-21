@@ -6,7 +6,9 @@ Página web para llevar estudiantes, notas por bimestre (trabajo cotidiano, extr
 Abrí `index.html` en Chrome o Edge (doble clic). No necesita internet, ni instalación, ni contraseña.
 
 - **Calificaciones**: el botón ＋ de cada rubro agrega una actividad. Escribí los puntos y la nota se calcula sola.
-- **Porcentajes**: define el peso de cada rubro (por defecto 40 / 20 / 40), la cantidad de bimestres y la nota para aprobar.
+- **Porcentajes**: define el grado del grupo (1° a 6°), el peso de cada rubro (por defecto 40 / 20 / 40) y la nota para aprobar.
+- **Curso 2027**: 2 bimestres, del 1 de marzo al 30 de noviembre (fechas editables en Porcentajes).
+- **6° grado**: la prueba nacional cuenta en la nota final (por defecto 30 %, editable). De 1° a 5° la nota final es el promedio de los bimestres.
 - **Archivos**:
   - Respaldo `.txt` para descargar y volver a cargar. En Chrome o Edge también se puede *vincular* un .txt que se actualiza solo.
   - Exportar a Excel (`.xlsx`) o `.csv`, e **importar de vuelta** los cambios hechos en Excel.

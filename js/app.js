@@ -29,7 +29,8 @@ const num = (v) => {
 };
 const round = (n, d = 2) => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
 const fmt = (n, d = 2) => (n === null || n === undefined ? "—" : round(n, d).toLocaleString("es-CR", { maximumFractionDigits: d }));
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+const daysBetween = (a, b) => Math.round((new Date(b + "T12:00") - new Date(a + "T12:00")) / 86400000);
 const sortByName = (a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" });
 const normName = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
 
@@ -52,16 +53,25 @@ function newGroup(name = "Mi grupo") {
     activities: [], // {id, bim, comp, name, max, date}
     scores: {}, // scores[activityId][studentId] = número
     log: [], // {id, date, bim, text}
+    grade: null, // 1..6 (grado que da la maestra en este grupo)
+    nat: { name: "Prueba nacional", weight: 30 }, // solo cuenta en 6° grado
+    natScores: {}, // natScores[studentId] = nota 0–100
   };
 }
+
+const DEFAULT_PERIODS = [
+  { start: "2027-03-01", end: "2027-07-09" },
+  { start: "2027-07-12", end: "2027-11-30" },
+];
 
 function defaultState() {
   const g = newGroup("Grupo 1");
   return {
-    version: 1,
+    version: 2,
     teacher: "Silvia Telleria",
     year: 2027,
-    bimestres: 4,
+    bimestres: 2,
+    periods: DEFAULT_PERIODS.map((p) => ({ ...p })),
     passMark: 70,
     groups: [g],
     reminders: [], // {id, text, date, done}
@@ -72,6 +82,8 @@ function defaultState() {
 }
 
 let S = load();
+// al abrir, ir directo al bimestre en el que estamos
+{ const cs = calendarStatus(); if (cs.phase === "in" || cs.phase === "break") S.ui.bim = cs.bim; }
 
 function load() {
   try {
@@ -88,10 +100,43 @@ function migrate(d) {
   s.groups.forEach((g) => {
     g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
     g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
+    g.nat ||= { name: "Prueba nacional", weight: 30 }; g.natScores ||= {};
+    if (g.grade === undefined) g.grade = null;
   });
+  if ((d.version || 1) < 2) { // curso 2027: 2 bimestres
+    s.version = 2; s.bimestres = 2; s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
+  }
+  if (!Array.isArray(s.periods)) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
+  fitPeriods(s);
+  if (s.ui.bim > s.bimestres) s.ui.bim = 1;
   if (!Array.isArray(s.reminders)) s.reminders = [];
   if (!s.groups.find((g) => g.id === s.ui.groupId)) s.ui.groupId = s.groups[0].id;
   return s;
+}
+
+/** Asegura que haya una fecha de inicio/fin por cada bimestre. */
+function fitPeriods(s) {
+  while (s.periods.length < s.bimestres) s.periods.push({ start: "", end: "" });
+  s.periods.length = s.bimestres;
+}
+
+/** ¿En qué parte del curso estamos hoy? */
+function calendarStatus(t = today()) {
+  const ps = S.periods;
+  const first = ps[0]?.start, last = ps[ps.length - 1]?.end;
+  const longDate = (d) => new Date(d + "T12:00").toLocaleDateString("es-CR", { day: "numeric", month: "long", year: "numeric" });
+  if (first && t < first) return { phase: "before", bim: 1, days: daysBetween(t, first), text: `Faltan ${daysBetween(t, first)} días para empezar clases (${longDate(first)})` };
+  if (last && t > last) return { phase: "after", bim: S.bimestres, text: "¡Curso lectivo terminado! 🎉" };
+  for (let i = 0; i < ps.length; i++) {
+    const p = ps[i];
+    if (p.start && p.end && t >= p.start && t <= p.end) {
+      const left = daysBetween(t, p.end);
+      return { phase: "in", bim: i + 1, days: left, text: `${i + 1}° bimestre · faltan ${left} día${left === 1 ? "" : "s"} para cerrarlo (${longDate(p.end)})` };
+    }
+  }
+  const next = ps.findIndex((p) => p.start && t < p.start);
+  if (next > 0) return { phase: "break", bim: next + 1, days: daysBetween(t, ps[next].start), text: `Vacaciones 🌴 · el ${next + 1}° bimestre empieza en ${daysBetween(t, ps[next].start)} días` };
+  return { phase: "unknown", bim: 1, text: "" };
 }
 
 let fileHandle = null; // archivo .txt vinculado (Chrome/Edge)
@@ -149,6 +194,26 @@ function bimGrade(g, studentId, bim) {
     if (aporte !== null) { any = true; total += aporte; }
   }
   return { total: any ? total : null, parts };
+}
+
+const isSixth = (g) => Number(g.grade) === 6;
+const gradeLabel = (g) => (g.grade ? `${g.grade}° grado` : "grado sin elegir");
+
+/** Nota final del año. En 6° grado se combina el promedio de bimestres con la prueba nacional. */
+function finalGrade(g, studentId) {
+  const avg = yearGrade(g, studentId);
+  if (!isSixth(g) || !(Number(g.nat.weight) > 0)) return { avg, prueba: null, final: avg, pending: false };
+  const prueba = num(g.natScores[studentId]);
+  if (avg === null) return { avg, prueba, final: null, pending: false };
+  if (prueba === null) return { avg, prueba, final: null, pending: true };
+  const w = Number(g.nat.weight) / 100;
+  return { avg, prueba, final: avg * (1 - w) + prueba * w, pending: false };
+}
+
+function condition(fg) {
+  if (fg.pending) return "⏳ Falta la prueba";
+  if (fg.final === null) return "—";
+  return fg.final >= S.passMark ? "✅ Aprobado" : "📚 No aprueba aún";
 }
 
 function yearGrade(g, studentId) {
@@ -255,7 +320,6 @@ function confetti() {
 /* =====================================================================
    RECORDATORIOS (los que ella escribe + los automáticos de lo que falta)
    ===================================================================== */
-const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
 
 function getReminders() {
   const out = [];
@@ -268,8 +332,16 @@ function getReminders() {
     else if (r.date && daysBetween(t, r.date) <= 3) out.push({ pri: 1, text: `🗓️ Pronto (${r.date}): ${r.text}`, go });
     else if (!r.date) out.push({ pri: 2, text: `📝 Pendiente: ${r.text}`, go });
   }
-  const bim = S.ui.bim || 1;
+  const cs = calendarStatus();
+  const bim = cs.phase === "in" || cs.phase === "break" ? cs.bim : S.ui.bim || 1;
+  if (cs.phase === "before" && cs.days <= 30) out.push({ pri: 1, text: `🎒 ${cs.text}. ¡A preparar listas y grupos!`, go: { view: "students" } });
+  if (cs.phase === "in" && cs.days <= 10) out.push({ pri: 0, text: `⏳ Faltan ${cs.days} días para cerrar el ${cs.bim}° bimestre. ¡Revisá que estén todas las notas!`, go: { view: "grades", bim: cs.bim } });
   for (const g of S.groups) {
+    if (!g.grade) out.push({ pri: 1, text: `🎒 Elegí qué grado da en el grupo ${g.name} (si es 6°, cuenta la prueba nacional).`, go: { view: "setup", groupId: g.id } });
+    if (isSixth(g) && g.students.length && (bim === S.bimestres || cs.phase === "after")) {
+      const sin = g.students.filter((s) => num(g.natScores[s.id]) === null).length;
+      if (sin) out.push({ pri: 2, text: `🎓 Faltan ${sin} nota${sin > 1 ? "s" : ""} de ${g.nat.name.toLowerCase()} en ${g.name} (6° grado).`, go: { view: "grades", groupId: g.id, bim: 0 } });
+    }
     if (!g.students.length) { out.push({ pri: 1, text: `🧒 El grupo ${g.name} todavía no tiene estudiantes.`, go: { view: "students", groupId: g.id } }); continue; }
     const total = g.components.reduce((a, c) => a + (Number(c.weight) || 0), 0);
     if (total !== 100) out.push({ pri: 1, text: `⚖️ Los porcentajes de ${g.name} suman ${fmt(total)}%, no 100%.`, go: { view: "setup", groupId: g.id } });
@@ -294,7 +366,7 @@ window.getReminders = getReminders;
 
 window.goToReminder = (go) => {
   if (go.groupId) S.ui.groupId = go.groupId;
-  if (go.bim) S.ui.bim = go.bim;
+  if (go.bim !== undefined) S.ui.bim = go.bim;
   if (go.view) S.ui.view = go.view;
   save(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
 };
@@ -342,8 +414,9 @@ function updateRemCount() {
    ===================================================================== */
 function renderChrome() {
   $("#yearLabel").textContent = S.year;
+  $("#calStatus").textContent = calendarStatus().text;
   const gs = $("#groupSelect");
-  gs.innerHTML = S.groups.map((g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}</option>`).join("");
+  gs.innerHTML = S.groups.map((g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}${g.grade ? ` · ${g.grade}°` : ""}</option>`).join("");
   const tabs = [];
   for (let b = 1; b <= S.bimestres; b++) tabs.push(`<button class="bim ${S.ui.bim === b ? "active" : ""}" data-bim="${b}">${b}° Bimestre</button>`);
   tabs.push(`<button class="bim anual ${S.ui.bim === 0 ? "active" : ""}" data-bim="0">⭐ Resumen anual</button>`);
@@ -367,11 +440,7 @@ function afterRender() {
 
 function initApp() {
   $("#groupSelect").onchange = (e) => { S.ui.groupId = e.target.value; save(); render(); Sounds.play("pop"); };
-  $("#btnNewGroup").onclick = () => promptModal("Nuevo grupo", "Nombre del grupo (ej. 5-2, Sección B…)", "", (name) => {
-    if (!name) return;
-    const g = newGroup(name);
-    S.groups.push(g); S.ui.groupId = g.id; save(); render(); toast(`Grupo “${name}” creado ✨`);
-  });
+  $("#btnNewGroup").onclick = () => groupModal();
   $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "¡Aquí ando! 🚶‍♀️" : "Silvia se fue a descansar 😴", "pop"); };
   $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
   $("#bimTabs").onclick = (e) => {
@@ -474,37 +543,68 @@ function refreshCalcs() {
 function viewAnnual() {
   const g = G();
   if (!g.students.length) return emptyCard("pose-beach", "Todavía no hay estudiantes en este grupo.", `<button class="btn" data-act="goto" data-view="students">🧒 Agregar estudiantes</button>`);
+  const six = isSixth(g) && Number(g.nat.weight) > 0;
+  const w = Number(g.nat.weight) || 0;
   const students = [...g.students].sort(sortByName);
   let head = `<tr><th class="name">Estudiante</th>`;
   for (let b = 1; b <= S.bimestres; b++) head += `<th class="comp" style="background:var(--yellow)">${b}° Bim.</th>`;
-  head += `<th class="comp" style="background:#e6dcff">Promedio anual</th><th class="comp">Condición</th></tr>`;
-  let aprob = 0, conNota = 0, suma = 0;
+  head += `<th class="comp" style="background:#fff3c4">Promedio<br>bimestres${six ? ` (${fmt(100 - w)}%)` : ""}</th>`;
+  if (six) head += `<th class="comp" style="background:#ffc9a8">${esc(g.nat.name)}<br>(${fmt(w)}%)</th>`;
+  head += `<th class="comp" style="background:#e6dcff">Nota final</th><th class="comp">Condición</th></tr>`;
+  let aprob = 0, conNota = 0, suma = 0, pend = 0;
   const rows = students.map((s) => {
-    let r = `<tr><td class="name">${esc(s.name)}</td>`;
+    let r = `<tr data-sid="${s.id}"><td class="name">${esc(s.name)}</td>`;
     for (let b = 1; b <= S.bimestres; b++) r += `<td>${pill(bimGrade(g, s.id, b).total)}</td>`;
-    const y = yearGrade(g, s.id);
-    if (y !== null) { conNota++; suma += y; if (y >= S.passMark) aprob++; }
-    r += `<td class="final">${pill(y)}</td><td>${y === null ? "—" : y >= S.passMark ? "✅ Aprobado" : "📚 Reforzar"}</td></tr>`;
+    const fg = finalGrade(g, s.id);
+    if (fg.final !== null) { conNota++; suma += fg.final; if (fg.final >= S.passMark) aprob++; }
+    if (fg.pending) pend++;
+    r += `<td>${fmt(fg.avg)}</td>`;
+    if (six) r += `<td><input class="score nat" inputmode="decimal" data-sid="${s.id}" data-max="100" value="${g.natScores[s.id] ?? ""}" placeholder="0–100"></td>`;
+    r += `<td class="final" data-fin="final">${pill(fg.final)}</td><td data-fin="cond">${condition(fg)}</td></tr>`;
     return r;
   }).join("");
+  const explain = six
+    ? `Grupo de <b>6° grado</b>: la nota final es ${fmt(100 - w)}% del promedio de los bimestres + ${fmt(w)}% de la ${esc(g.nat.name.toLowerCase())}. Escribí la nota de la prueba (0 a 100) en su columna.`
+    : g.grade ? `Grupo de <b>${g.grade}° grado</b>: no hay prueba nacional, la nota final es el promedio de los ${S.bimestres} bimestres.`
+    : `Elegí el grado de este grupo en <a href="#" data-act="goto" data-view="setup">Porcentajes</a>. Si es 6° grado, se agrega la prueba nacional a la nota final.`;
   return `
   <div class="strip">
     <div class="strip two">
       <div class="panel box hello"><div class="avatar mid pose-beach"></div>
-        <div><h2>Resumen anual · ${esc(g.name)}</h2><div class="bubble">El promedio anual es el promedio de los bimestres que ya tienen notas.</div></div></div>
+        <div><h2>Resumen anual · ${esc(g.name)} · ${gradeLabel(g)}</h2><div class="bubble">${explain}</div></div></div>
       <div class="panel box row" style="justify-content:space-around;text-align:center">
         <div><div class="big-num">${students.length}</div>estudiantes</div>
-        <div><div class="big-num">${conNota ? fmt(suma / conNota, 1) : "—"}</div>promedio del grupo</div>
-        <div><div class="big-num">${aprob}/${conNota}</div>aprobando</div>
+        <div><div class="big-num">${conNota ? fmt(suma / conNota, 1) : "—"}</div>promedio final</div>
+        <div><div class="big-num">${aprob}/${conNota}</div>aprueban</div>
+        ${six ? `<div><div class="big-num">${pend}</div>sin nota de prueba</div>` : ""}
       </div>
     </div>
     <div class="table-wrap"><table class="grades"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
-    <div class="row no-print"><span class="spacer"></span>
+    <div class="row no-print"><span class="hint">Aprueba con ${S.passMark} o más.</span><span class="spacer"></span>
       <button class="btn white small" onclick="window.print()">🖨️ Imprimir</button>
       <button class="btn blue small" data-act="export-doc">📘 Exportar a Word</button>
       <button class="btn green small" data-act="export-xlsx">📗 Exportar Excel</button></div>
   </div>`;
 }
+
+function groupModal() {
+  openModal(`<h2>Nuevo grupo</h2>
+    <label class="field">Nombre del grupo<input id="gName" placeholder="ej. 6-1, Sección B…"></label>
+    <label class="field">¿Qué grado da en este grupo?<select id="gGrade">${gradeOptions(null)}</select></label>
+    <p class="hint">Si es 6° grado, la prueba nacional cuenta en la nota final.</p>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Crear</button></div>`, (c) => {
+    const ok = () => {
+      const name = $("#gName").value.trim(); if (!name) return;
+      const g = newGroup(name); g.grade = num($("#gGrade").value);
+      S.groups.push(g); S.ui.groupId = g.id; closeModal(); save(); render(); toast(`Grupo “${name}” creado ✨`);
+    };
+    $("#mOk", c).onclick = ok;
+    $("#gName", c).onkeydown = (e) => e.key === "Enter" && ok();
+  });
+}
+
+const gradeOptions = (sel) => `<option value="" ${!sel ? "selected" : ""}>— elegir —</option>` +
+  [1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${Number(sel) === n ? "selected" : ""}>${n}° grado</option>`).join("");
 
 /* =====================================================================
    VISTA: ESTUDIANTES
@@ -531,7 +631,8 @@ function viewStudents() {
       </div>
       <div class="panel box">
         <h3>Grupo</h3>
-        <div class="row"><label class="field" style="flex:1">Nombre del grupo<input id="groupName" value="${esc(g.name)}"></label></div>
+        <div class="row"><label class="field" style="flex:1">Nombre del grupo<input id="groupName" value="${esc(g.name)}"></label>
+          <label class="field">Grado<select data-act="set-grade">${gradeOptions(g.grade)}</select></label></div>
         <div class="row" style="margin-top:10px">
           <button class="btn white small" data-act="rename-group">💾 Guardar nombre</button>
           <button class="btn red small" data-act="del-group">🗑️ Borrar grupo</button>
@@ -558,20 +659,37 @@ function viewSetup() {
     <div class="panel box">
       <h2>⚖️ Porcentajes de ${esc(g.name)}</h2>
       <p class="hint">Estos valores se usan en todos los bimestres de este grupo.</p>
+      <label class="field inline" style="margin:6px 0 10px">🎒 Grado que da en este grupo: <select data-act="set-grade">${gradeOptions(g.grade)}</select></label>
       <table class="weights"><tbody>${rows}</tbody></table>
       <p id="totalLine" class="${total === 100 ? "total-ok" : "total-bad"}">Total: <b>${fmt(total)}%</b> ${total === 100 ? "✓" : "(debería ser 100%)"}</p>
       <div class="row">
         ${missing.map((m) => `<button class="btn small white" data-act="add-comp" data-key="${m.key}" data-name="${m.name}">＋ ${m.name}</button>`).join("")}
         <button class="btn small white" data-act="add-comp-custom">＋ Otro rubro</button>
       </div>
+      ${isSixth(g) ? `<div class="nat-box">
+        <h3>🎓 Prueba nacional de 6° grado</h3>
+        <p class="hint">En 6° la prueba cuenta para la nota final del año. Las notas de la prueba se escriben en el <b>Resumen anual</b>.</p>
+        <div class="row">
+          <label class="field">Nombre<input data-act="nat-name" value="${esc(g.nat.name)}"></label>
+          <label class="field">Peso en la nota final<span><input type="number" min="0" max="100" step="0.5" data-act="nat-weight" value="${g.nat.weight}" style="width:90px"> %</span></label>
+        </div>
+        <p class="hint">Nota final = promedio de bimestres × ${fmt(100 - g.nat.weight)}% + prueba × ${fmt(g.nat.weight)}%</p>
+      </div>` : g.grade ? `<p class="hint">📘 ${g.grade}° grado: no lleva prueba nacional. La nota final es el promedio de los bimestres.</p>`
+        : `<p class="total-bad">Elegí el grado del grupo para saber si lleva prueba nacional (solo 6°).</p>`}
     </div>
     <div class="panel box">
-      <h2>🗓️ Curso lectivo</h2>
+      <h2>🗓️ Curso lectivo ${S.year}</h2>
       <div class="strip">
-        <label class="field">Año<input type="number" data-act="set-year" value="${S.year}"></label>
-        <label class="field">Cantidad de bimestres / periodos
-          <select data-act="set-bims">${[2, 3, 4, 5].map((n) => `<option ${n === S.bimestres ? "selected" : ""}>${n}</option>`).join("")}</select></label>
-        <label class="field">Nota mínima para aprobar<input type="number" data-act="set-pass" value="${S.passMark}"></label>
+        <div class="row">
+          <label class="field">Año<input type="number" data-act="set-year" value="${S.year}" style="width:100px"></label>
+          <label class="field">Bimestres en el año
+            <select data-act="set-bims">${[1, 2, 3, 4].map((n) => `<option ${n === S.bimestres ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+          <label class="field">Nota para aprobar<input type="number" data-act="set-pass" value="${S.passMark}" style="width:90px"></label>
+        </div>
+        <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${i + 1}° bimestre</b></td>
+          <td>del <input type="date" data-act="set-period" data-i="${i}" data-k="start" value="${p.start}"></td>
+          <td>al <input type="date" data-act="set-period" data-i="${i}" data-k="end" value="${p.end}"></td></tr>`).join("")}</tbody></table>
+        <p class="hint">Clases del 1 de marzo al 30 de noviembre de 2027. Ajustá dónde termina el 1° bimestre y empieza el 2° según las vacaciones de medio año del calendario oficial.</p>
       </div>
       <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del bimestre es la suma de los aportes.</p>
     </div>
@@ -747,6 +865,17 @@ function onViewClick(e) {
 
 function onViewInput(e) {
   const el = e.target;
+  if (el.classList.contains("nat")) {
+    const g = G(), v = num(el.value);
+    el.classList.toggle("bad", el.value !== "" && (v === null || v < 0 || v > 100));
+    if (el.value.trim() === "") delete g.natScores[el.dataset.sid]; else if (v !== null) g.natScores[el.dataset.sid] = v;
+    save();
+    const tr = el.closest("tr"), fg = finalGrade(g, el.dataset.sid);
+    $('[data-fin="final"]', tr).innerHTML = pill(fg.final);
+    $('[data-fin="cond"]', tr).textContent = condition(fg);
+    updateRemCount();
+    return;
+  }
   if (el.classList.contains("score")) {
     const g = G();
     const v = num(el.value);
@@ -775,7 +904,11 @@ function onViewChange(e) {
   } else if (act === "rename-student") {
     const s = g.students.find((x) => x.id === el.dataset.id); if (s && el.value.trim()) { s.name = el.value.trim(); save(); }
   } else if (act === "set-year") { S.year = num(el.value) || S.year; save(); renderChrome(); }
-  else if (act === "set-bims") { S.bimestres = +el.value; if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
+  else if (act === "set-bims") { S.bimestres = +el.value; fitPeriods(S); if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
+  else if (act === "set-period") { S.periods[+el.dataset.i][el.dataset.k] = el.value; save(); renderChrome(); }
+  else if (act === "set-grade") { g.grade = num(el.value); save(); render(); toast(isSixth(g) ? "6° grado: se agregó la prueba nacional 🎓" : `Grado guardado`); }
+  else if (act === "nat-name") { g.nat.name = el.value.trim() || "Prueba nacional"; save(); }
+  else if (act === "nat-weight") { g.nat.weight = Math.min(100, Math.max(0, num(el.value) ?? 0)); save(); render(); }
   else if (act === "set-pass") { S.passMark = num(el.value) ?? 70; save(); }
   else if (act === "import-xlsx" && el.files[0]) { importSpreadsheet(el.files[0]); el.value = ""; }
   else if (act === "restore-txt" && el.files[0]) { restoreTxt(el.files[0]); el.value = ""; }
@@ -906,13 +1039,20 @@ function exportXlsx() {
       meta.push([name, 0, g.id, "", b]);
     }
     // anual
-    const head = ["Estudiante", ...Array.from({ length: S.bimestres }, (_, i) => `${i + 1}° Bimestre`), "Promedio anual"];
-    const rows = [...g.students].sort(sortByName).map((s) => [s.name,
-      ...Array.from({ length: S.bimestres }, (_, i) => { const t = bimGrade(g, s.id, i + 1).total; return t === null ? "" : round(t); }),
-      (() => { const y = yearGrade(g, s.id); return y === null ? "" : round(y); })()]);
+    const six = isSixth(g);
+    const head = ["Estudiante", ...Array.from({ length: S.bimestres }, (_, i) => `${i + 1}° Bimestre`), "Promedio bimestres",
+      ...(six ? [`Prueba: ${g.nat.name} (${g.nat.weight}%)`] : []), "Nota final", "Condición"];
+    const cell = (v) => (v === null || v === undefined ? "" : round(v));
+    const rows = [...g.students].sort(sortByName).map((s) => {
+      const fg = finalGrade(g, s.id);
+      return [s.name, ...Array.from({ length: S.bimestres }, (_, i) => cell(bimGrade(g, s.id, i + 1).total)), cell(fg.avg),
+        ...(six ? [g.natScores[s.id] ?? ""] : []), cell(fg.final), condition(fg).replace(/^\S+\s/, "")];
+    });
     const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
     ws["!cols"] = [{ wch: 30 }, ...head.slice(1).map(() => ({ wch: 14 }))];
-    XLSX.utils.book_append_sheet(wb, ws, uniqueSheet(wb, `Anual - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31)));
+    const an = uniqueSheet(wb, `Anual - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31));
+    XLSX.utils.book_append_sheet(wb, ws, an);
+    meta.push([an, 0, g.id, "", 0]);
   }
   const metaWs = XLSX.utils.aoa_to_sheet(meta);
   XLSX.utils.book_append_sheet(wb, metaWs, "_no_tocar");
@@ -954,7 +1094,23 @@ function importSpreadsheet(file) {
       }
       let changed = 0, newSt = 0, newAct = 0, sheetsUsed = 0;
       for (const name of wb.SheetNames) {
-        if (name === "_no_tocar" || /^Anual/i.test(name)) continue;
+        if (name === "_no_tocar") continue;
+        if (/^Anual/i.test(name)) {
+          const g = S.groups.find((x) => x.id === meta[name]?.groupId) || S.groups.find((x) => normName(`Anual - ${x.name}`.slice(0, 31)) === normName(name));
+          if (!g || !isSixth(g)) continue;
+          const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
+          const ci = (aoa[0] || []).findIndex((h) => /^Prueba/i.test(String(h)));
+          if (ci < 0) continue;
+          sheetsUsed++;
+          for (const row of aoa.slice(1)) {
+            const st = g.students.find((s) => normName(s.name) === normName(row[0]));
+            if (!st) continue;
+            const v = num(row[ci]), prev = g.natScores[st.id];
+            if (row[ci] === "" && prev !== undefined) { delete g.natScores[st.id]; changed++; }
+            else if (v !== null && v !== prev) { g.natScores[st.id] = v; changed++; }
+          }
+          continue;
+        }
         // ¿a qué grupo y bimestre pertenece la hoja?
         let g, bim;
         if (meta[name]) { g = S.groups.find((x) => x.id === meta[name].groupId); bim = meta[name].bim; }
@@ -1022,7 +1178,7 @@ function exportDoc(groups) {
     th{background:#ffe68a}td.n{text-align:left}.log{border-left:3px solid #e0362a;padding-left:8pt;margin:4pt 0}`;
   let body = `<h1>Bitácora de la Maestra ${esc(S.teacher)}</h1><p>Curso lectivo ${S.year} · generado el ${new Date().toLocaleDateString("es-CR")}</p>`;
   for (const g of groups) {
-    body += `<h2>Grupo ${esc(g.name)}</h2>`;
+    body += `<h2>Grupo ${esc(g.name)} · ${gradeLabel(g)}</h2>`;
     body += `<p>Rubros: ${g.components.map((c) => `${esc(c.name)} ${c.weight}%`).join(" · ")}</p>`;
     for (let b = 1; b <= S.bimestres; b++) {
       const { header, rows, acts } = bimSheetRows(g, b);
@@ -1030,11 +1186,13 @@ function exportDoc(groups) {
       body += `<h3>${b}° Bimestre</h3><table><tr>${header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
         ${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === 0 ? ' class="n"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
     }
-    body += `<h3>Resumen anual</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${i + 1}° Bim.</th>`).join("")}<th>Promedio</th><th>Condición</th></tr>`;
+    const six = isSixth(g);
+    if (six) body += `<p>6° grado: nota final = promedio de bimestres × ${fmt(100 - g.nat.weight)}% + ${esc(g.nat.name)} × ${fmt(g.nat.weight)}%</p>`;
+    body += `<h3>Resumen anual</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${i + 1}° Bim.</th>`).join("")}<th>Promedio bimestres</th>${six ? `<th>${esc(g.nat.name)}</th>` : ""}<th>Nota final</th><th>Condición</th></tr>`;
     [...g.students].sort(sortByName).forEach((s) => {
-      const y = yearGrade(g, s.id);
+      const fg = finalGrade(g, s.id);
       body += `<tr><td class="n">${esc(s.name)}</td>${Array.from({ length: S.bimestres }, (_, i) => `<td>${fmt(bimGrade(g, s.id, i + 1).total)}</td>`).join("")}
-        <td><b>${fmt(y)}</b></td><td>${y === null ? "—" : y >= S.passMark ? "Aprobado" : "Reforzar"}</td></tr>`;
+        <td>${fmt(fg.avg)}</td>${six ? `<td>${fmt(fg.prueba)}</td>` : ""}<td><b>${fmt(fg.final)}</b></td><td>${condition(fg).replace(/^\S+\s/, "")}</td></tr>`;
     });
     body += `</table>`;
     if (g.log.length) {
