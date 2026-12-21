@@ -1,0 +1,895 @@
+/* =====================================================================
+   Bitácora de la Maestra Silvia Telleria — curso lectivo 2027
+   Todo se guarda en el navegador (localStorage) y se puede respaldar en
+   .txt, exportar a Excel (.xlsx / .csv) o Word (.doc), e importar de
+   vuelta desde Excel para que los cambios hechos allá aparezcan aquí.
+   ===================================================================== */
+
+const STORE_KEY = "silvia-bitacora-v1";
+
+const COMP_PRESETS = [
+  { key: "cot", name: "Trabajo cotidiano", weight: 40 },
+  { key: "ext", name: "Extra clase", weight: 20 },
+  { key: "exa", name: "Exámenes", weight: 40 },
+];
+const EXTRA_COMP_CHOICES = [
+  { key: "asi", name: "Asistencia" },
+  { key: "pro", name: "Proyecto" },
+];
+
+/* ---------------- utilidades ---------------- */
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const uid = () => Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-3);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const num = (v) => {
+  if (v === "" || v === null || v === undefined) return null;
+  const n = parseFloat(String(v).replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+const round = (n, d = 2) => (n === null ? null : Math.round(n * 10 ** d) / 10 ** d);
+const fmt = (n, d = 2) => (n === null || n === undefined ? "—" : round(n, d).toLocaleString("es-CR", { maximumFractionDigits: d }));
+const today = () => new Date().toISOString().slice(0, 10);
+const sortByName = (a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" });
+const normName = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
+
+function toast(msg, sound = "ok") {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.classList.add("show");
+  if (sound) Sounds.play(sound);
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+/* ---------------- estado ---------------- */
+function newGroup(name = "Mi grupo") {
+  return {
+    id: uid(),
+    name,
+    components: COMP_PRESETS.map((c) => ({ ...c })),
+    students: [],
+    activities: [], // {id, bim, comp, name, max, date}
+    scores: {}, // scores[activityId][studentId] = número
+    log: [], // {id, date, bim, text}
+  };
+}
+
+function defaultState() {
+  const g = newGroup("Grupo 1");
+  return {
+    version: 1,
+    teacher: "Silvia Telleria",
+    year: 2027,
+    bimestres: 4,
+    passMark: 70,
+    groups: [g],
+    ui: { groupId: g.id, bim: 1, view: "grades" },
+    savedAt: null,
+  };
+}
+
+let S = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) return migrate(JSON.parse(raw));
+  } catch (e) { console.warn(e); }
+  return defaultState();
+}
+
+function migrate(d) {
+  const base = defaultState();
+  const s = { ...base, ...d, ui: { ...base.ui, ...(d.ui || {}) } };
+  if (!Array.isArray(s.groups) || !s.groups.length) s.groups = base.groups;
+  s.groups.forEach((g) => {
+    g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
+    g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
+  });
+  if (!s.groups.find((g) => g.id === s.ui.groupId)) s.ui.groupId = s.groups[0].id;
+  return s;
+}
+
+let fileHandle = null; // archivo .txt vinculado (Chrome/Edge)
+let saveTimer = null;
+
+function save() {
+  S.savedAt = new Date().toISOString();
+  localStorage.setItem(STORE_KEY, JSON.stringify(S));
+  const st = $("#saveStatus");
+  st.textContent = "guardando…"; st.classList.add("dirty");
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    if (fileHandle) {
+      try {
+        const w = await fileHandle.createWritable();
+        await w.write(JSON.stringify(S, null, 2));
+        await w.close();
+        st.textContent = `guardado ✓ (también en ${fileHandle.name})`;
+      } catch (e) {
+        st.textContent = "guardado ✓ (no se pudo escribir el .txt)";
+      }
+    } else {
+      st.textContent = "guardado ✓";
+    }
+    st.classList.remove("dirty");
+  }, 500);
+}
+
+const G = () => S.groups.find((g) => g.id === S.ui.groupId) || S.groups[0];
+const compByKey = (g, k) => g.components.find((c) => c.key === k);
+const compClass = (k) => (["cot", "ext", "exa", "asi", "pro"].includes(k) ? "c-" + k : "c-x");
+
+/* ---------------- cálculos ---------------- */
+/** Porcentaje logrado (0–100) en un componente para un estudiante en un bimestre. null si no hay notas. */
+function compPercent(g, studentId, bim, compKey) {
+  let got = 0, max = 0, any = false;
+  for (const a of g.activities) {
+    if (a.bim !== bim || a.comp !== compKey) continue;
+    const v = num(g.scores[a.id]?.[studentId]);
+    if (v === null) continue;
+    any = true; got += v; max += Number(a.max) || 0;
+  }
+  if (!any || max <= 0) return null;
+  return (got / max) * 100;
+}
+
+/** Nota del bimestre: suma de los aportes (porcentaje × peso). */
+function bimGrade(g, studentId, bim) {
+  let total = 0, any = false;
+  const parts = {};
+  for (const c of g.components) {
+    const p = compPercent(g, studentId, bim, c.key);
+    const aporte = p === null ? null : (p * (Number(c.weight) || 0)) / 100;
+    parts[c.key] = { percent: p, aporte };
+    if (aporte !== null) { any = true; total += aporte; }
+  }
+  return { total: any ? total : null, parts };
+}
+
+function yearGrade(g, studentId) {
+  const vals = [];
+  for (let b = 1; b <= S.bimestres; b++) {
+    const t = bimGrade(g, studentId, b).total;
+    if (t !== null) vals.push(t);
+  }
+  return vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+}
+
+function pill(n) {
+  if (n === null || n === undefined) return `<span class="pill none">—</span>`;
+  const cls = n >= S.passMark ? "ok" : n >= S.passMark - 5 ? "warn" : "fail";
+  return `<span class="pill ${cls}">${fmt(n)}</span>`;
+}
+
+/* =====================================================================
+   INTRO
+   ===================================================================== */
+function initIntro() {
+  const intro = $("#intro"), wrap = $("#houseWrap");
+  const open = () => {
+    if (wrap.classList.contains("open")) return;
+    Sounds.play("creak");
+    wrap.classList.add("wiggle");
+    setTimeout(() => wrap.classList.add("open"), 250);
+    setTimeout(() => Sounds.play("boing"), 750);
+    setTimeout(() => Sounds.play("jingle"), 1300);
+    setTimeout(() => Sounds.play("tweet"), 2600);
+    $("#btnOpen").classList.add("hidden");
+    $("#btnEnter").classList.remove("hidden");
+  };
+  const enter = (fast) => {
+    if (!fast) Sounds.play("pop");
+    intro.classList.add("zoom-out");
+    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); }, fast ? 0 : 900);
+  };
+  $("#btnOpen").onclick = open;
+  wrap.onclick = open;
+  $("#btnEnter").onclick = () => enter(false);
+  $("#btnSkip").onclick = () => enter(true);
+}
+
+/* =====================================================================
+   APP: barra, bimestres, pestañas
+   ===================================================================== */
+function renderChrome() {
+  $("#yearLabel").textContent = S.year;
+  const gs = $("#groupSelect");
+  gs.innerHTML = S.groups.map((g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}</option>`).join("");
+  const tabs = [];
+  for (let b = 1; b <= S.bimestres; b++) tabs.push(`<button class="bim ${S.ui.bim === b ? "active" : ""}" data-bim="${b}">${b}° Bimestre</button>`);
+  tabs.push(`<button class="bim anual ${S.ui.bim === 0 ? "active" : ""}" data-bim="0">⭐ Resumen anual</button>`);
+  $("#bimTabs").innerHTML = tabs.join("");
+  $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === S.ui.view));
+  $("#btnSound").textContent = Sounds.on ? "🔊" : "🔇";
+}
+
+function render() {
+  renderChrome();
+  const v = $("#view");
+  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles };
+  v.innerHTML = (views[S.ui.view] || viewGrades)();
+  afterRender();
+}
+
+function afterRender() {
+  if (S.ui.view === "grades" && S.ui.bim !== 0) refreshCalcs();
+}
+
+function initApp() {
+  $("#groupSelect").onchange = (e) => { S.ui.groupId = e.target.value; save(); render(); Sounds.play("pop"); };
+  $("#btnNewGroup").onclick = () => promptModal("Nuevo grupo", "Nombre del grupo (ej. 5-2, Sección B…)", "", (name) => {
+    if (!name) return;
+    const g = newGroup(name);
+    S.groups.push(g); S.ui.groupId = g.id; save(); render(); toast(`Grupo “${name}” creado ✨`);
+  });
+  $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
+  $("#bimTabs").onclick = (e) => {
+    const b = e.target.closest("[data-bim]"); if (!b) return;
+    S.ui.bim = Number(b.dataset.bim);
+    if (S.ui.bim === 0 && !["grades", "files", "students", "setup"].includes(S.ui.view)) S.ui.view = "grades";
+    save(); render(); Sounds.play("pop");
+  };
+  $(".tabs").onclick = (e) => {
+    const t = e.target.closest("[data-view]"); if (!t) return;
+    S.ui.view = t.dataset.view; save(); render(); Sounds.play("pop");
+  };
+  const view = $("#view");
+  view.addEventListener("click", onViewClick);
+  view.addEventListener("input", onViewInput);
+  view.addEventListener("change", onViewChange);
+  view.addEventListener("keydown", onViewKey);
+  render();
+}
+
+/* =====================================================================
+   VISTA: CALIFICACIONES
+   ===================================================================== */
+function viewGrades() {
+  const g = G();
+  if (S.ui.bim === 0) return viewAnnual();
+  const bim = S.ui.bim;
+  if (!g.students.length) {
+    return emptyCard("pose-teacher", "¡Primero agreguemos a los estudiantes!", `<button class="btn" data-act="goto" data-view="students">🧒 Agregar estudiantes</button>`);
+  }
+  const students = [...g.students].sort(sortByName);
+  const comps = g.components;
+  const actsBy = Object.fromEntries(comps.map((c) => [c.key, g.activities.filter((a) => a.bim === bim && a.comp === c.key)]));
+
+  let h1 = `<tr><th class="name" rowspan="2">Estudiante</th>`;
+  let h2 = `<tr>`;
+  for (const c of comps) {
+    const acts = actsBy[c.key];
+    const span = acts.length + 2; // actividades + botón + %
+    h1 += `<th class="comp ${compClass(c.key)}" colspan="${span}">${esc(c.name)} · ${fmt(c.weight)}%</th>`;
+    for (const a of acts) {
+      h2 += `<th class="act-h ${compClass(c.key)}"><div>${esc(a.name)}</div><div class="mx">/${fmt(a.max)} pts</div>
+        <button class="x-btn" data-act="edit-activity" data-id="${a.id}" title="Editar">✏️</button><button class="x-btn" data-act="del-activity" data-id="${a.id}" title="Borrar">🗑️</button></th>`;
+    }
+    h2 += `<th class="act-h"><button class="btn small" data-act="add-activity" data-comp="${c.key}" title="Agregar ${esc(c.name)}">＋</button></th>`;
+    h2 += `<th class="act-h">% logrado<br><span class="mx">aporte</span></th>`;
+  }
+  h1 += `<th rowspan="2" class="comp" style="background:#e6dcff">Nota<br>${bim}° bim.</th></tr>`;
+  h2 += `</tr>`;
+
+  const rows = students.map((s) => {
+    let r = `<tr data-sid="${s.id}"><td class="name">${esc(s.name)}</td>`;
+    for (const c of comps) {
+      for (const a of actsBy[c.key]) {
+        const v = g.scores[a.id]?.[s.id];
+        r += `<td><input class="score" inputmode="decimal" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}"></td>`;
+      }
+      r += `<td></td><td class="calc" data-calc="${c.key}">—</td>`;
+    }
+    r += `<td class="final calc" data-calc="final">—</td></tr>`;
+    return r;
+  }).join("");
+
+  const totalW = comps.reduce((a, c) => a + (Number(c.weight) || 0), 0);
+  return `
+  <div class="strip">
+    <div class="panel box hello">
+      <div class="avatar mid pose-report"></div>
+      <div>
+        <h2>${esc(g.name)} · ${bim}° Bimestre</h2>
+        <div class="bubble">Agregá una actividad con <b>＋</b> en cada columna y escribí los puntos obtenidos. ¡La nota se calcula sola!</div>
+        ${totalW !== 100 ? `<p class="total-bad">⚠️ Los porcentajes suman ${fmt(totalW)}%, no 100%. Revisalos en <a href="#" data-act="goto" data-view="setup">Porcentajes</a>.</p>` : ""}
+      </div>
+    </div>
+    <div class="table-wrap"><table class="grades"><thead>${h1}${h2}</thead><tbody>${rows}</tbody></table></div>
+    <div class="row no-print">
+      <span class="hint">Tip: usá <b>Enter</b> o las flechas ↑ ↓ para moverte entre estudiantes. Aprobado desde ${S.passMark}.</span>
+      <span class="spacer"></span>
+      <button class="btn white small" onclick="window.print()">🖨️ Imprimir</button>
+      <button class="btn green small" data-act="export-xlsx">📗 Exportar Excel</button>
+    </div>
+  </div>`;
+}
+
+function refreshCalcs() {
+  const g = G(), bim = S.ui.bim;
+  $$("#view tr[data-sid]").forEach((tr) => {
+    const sid = tr.dataset.sid;
+    const res = bimGrade(g, sid, bim);
+    for (const c of g.components) {
+      const cell = $(`[data-calc="${c.key}"]`, tr);
+      if (!cell) continue;
+      const p = res.parts[c.key];
+      cell.innerHTML = p.percent === null ? "—" : `${fmt(p.percent, 1)}%<br><span class="mx">${fmt(p.aporte)} / ${fmt(c.weight)}</span>`;
+    }
+    $(`[data-calc="final"]`, tr).innerHTML = pill(res.total);
+  });
+}
+
+function viewAnnual() {
+  const g = G();
+  if (!g.students.length) return emptyCard("pose-beach", "Todavía no hay estudiantes en este grupo.", `<button class="btn" data-act="goto" data-view="students">🧒 Agregar estudiantes</button>`);
+  const students = [...g.students].sort(sortByName);
+  let head = `<tr><th class="name">Estudiante</th>`;
+  for (let b = 1; b <= S.bimestres; b++) head += `<th class="comp" style="background:var(--yellow)">${b}° Bim.</th>`;
+  head += `<th class="comp" style="background:#e6dcff">Promedio anual</th><th class="comp">Condición</th></tr>`;
+  let aprob = 0, conNota = 0, suma = 0;
+  const rows = students.map((s) => {
+    let r = `<tr><td class="name">${esc(s.name)}</td>`;
+    for (let b = 1; b <= S.bimestres; b++) r += `<td>${pill(bimGrade(g, s.id, b).total)}</td>`;
+    const y = yearGrade(g, s.id);
+    if (y !== null) { conNota++; suma += y; if (y >= S.passMark) aprob++; }
+    r += `<td class="final">${pill(y)}</td><td>${y === null ? "—" : y >= S.passMark ? "✅ Aprobado" : "📚 Reforzar"}</td></tr>`;
+    return r;
+  }).join("");
+  return `
+  <div class="strip">
+    <div class="strip two">
+      <div class="panel box hello"><div class="avatar mid pose-beach"></div>
+        <div><h2>Resumen anual · ${esc(g.name)}</h2><div class="bubble">El promedio anual es el promedio de los bimestres que ya tienen notas.</div></div></div>
+      <div class="panel box row" style="justify-content:space-around;text-align:center">
+        <div><div class="big-num">${students.length}</div>estudiantes</div>
+        <div><div class="big-num">${conNota ? fmt(suma / conNota, 1) : "—"}</div>promedio del grupo</div>
+        <div><div class="big-num">${aprob}/${conNota}</div>aprobando</div>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="grades"><thead>${head}</thead><tbody>${rows}</tbody></table></div>
+    <div class="row no-print"><span class="spacer"></span>
+      <button class="btn white small" onclick="window.print()">🖨️ Imprimir</button>
+      <button class="btn blue small" data-act="export-doc">📘 Exportar a Word</button>
+      <button class="btn green small" data-act="export-xlsx">📗 Exportar Excel</button></div>
+  </div>`;
+}
+
+/* =====================================================================
+   VISTA: ESTUDIANTES
+   ===================================================================== */
+function viewStudents() {
+  const g = G();
+  const list = [...g.students].sort(sortByName).map((s) => `
+    <li><input value="${esc(s.name)}" data-act="rename-student" data-id="${s.id}">
+      <button class="x-btn" data-act="del-student" data-id="${s.id}" title="Quitar">🗑️</button></li>`).join("");
+  return `
+  <div class="strip two">
+    <div class="panel box">
+      <h2>🧒 Estudiantes de ${esc(g.name)} (${g.students.length})</h2>
+      ${g.students.length ? `<ol class="st-list">${list}</ol>` : `<p class="hint">Aún no hay estudiantes. ¡Agregalos a la derecha!</p>`}
+    </div>
+    <div class="strip">
+      <div class="panel box">
+        <h3>Agregar uno</h3>
+        <div class="row"><input id="newStudent" placeholder="Nombre y apellidos" style="flex:1"><button class="btn" data-act="add-student">Agregar</button></div>
+        <h3>Pegar una lista</h3>
+        <p class="hint">Copiá la columna de nombres desde Excel o Word y pegala aquí (un nombre por línea).</p>
+        <textarea id="bulkStudents" placeholder="Ana Rodríguez Mora&#10;Luis Pérez Solano&#10;…"></textarea>
+        <button class="btn blue" data-act="bulk-students">Agregar todos</button>
+      </div>
+      <div class="panel box">
+        <h3>Grupo</h3>
+        <div class="row"><label class="field" style="flex:1">Nombre del grupo<input id="groupName" value="${esc(g.name)}"></label></div>
+        <div class="row" style="margin-top:10px">
+          <button class="btn white small" data-act="rename-group">💾 Guardar nombre</button>
+          <button class="btn red small" data-act="del-group">🗑️ Borrar grupo</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
+   VISTA: PORCENTAJES
+   ===================================================================== */
+function viewSetup() {
+  const g = G();
+  const total = g.components.reduce((a, c) => a + (Number(c.weight) || 0), 0);
+  const rows = g.components.map((c, i) => `
+    <tr><td><span class="pill ${compClass(c.key)}" style="background:var(--c)">&nbsp;</span></td>
+      <td><input data-act="comp-name" data-i="${i}" value="${esc(c.name)}"></td>
+      <td><input type="number" min="0" max="100" step="0.5" data-act="comp-weight" data-i="${i}" value="${c.weight}"> %</td>
+      <td>${g.components.length > 1 ? `<button class="x-btn" data-act="del-comp" data-i="${i}">🗑️</button>` : ""}</td></tr>`).join("");
+  const missing = EXTRA_COMP_CHOICES.filter((x) => !compByKey(g, x.key));
+  return `
+  <div class="strip two">
+    <div class="panel box">
+      <h2>⚖️ Porcentajes de ${esc(g.name)}</h2>
+      <p class="hint">Estos valores se usan en todos los bimestres de este grupo.</p>
+      <table class="weights"><tbody>${rows}</tbody></table>
+      <p id="totalLine" class="${total === 100 ? "total-ok" : "total-bad"}">Total: <b>${fmt(total)}%</b> ${total === 100 ? "✓" : "(debería ser 100%)"}</p>
+      <div class="row">
+        ${missing.map((m) => `<button class="btn small white" data-act="add-comp" data-key="${m.key}" data-name="${m.name}">＋ ${m.name}</button>`).join("")}
+        <button class="btn small white" data-act="add-comp-custom">＋ Otro rubro</button>
+      </div>
+    </div>
+    <div class="panel box">
+      <h2>🗓️ Curso lectivo</h2>
+      <div class="strip">
+        <label class="field">Año<input type="number" data-act="set-year" value="${S.year}"></label>
+        <label class="field">Cantidad de bimestres / periodos
+          <select data-act="set-bims">${[2, 3, 4, 5].map((n) => `<option ${n === S.bimestres ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+        <label class="field">Nota mínima para aprobar<input type="number" data-act="set-pass" value="${S.passMark}"></label>
+      </div>
+      <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del bimestre es la suma de los aportes.</p>
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
+   VISTA: BITÁCORA
+   ===================================================================== */
+function viewLog() {
+  const g = G();
+  const bim = S.ui.bim;
+  const entries = g.log.filter((e) => bim === 0 || e.bim === bim).sort((a, b) => b.date.localeCompare(a.date));
+  return `
+  <div class="strip two">
+    <div class="panel box">
+      <div class="hello"><div class="avatar mid pose-cook"></div>
+        <div><h2>📝 Bitácora · ${esc(g.name)}</h2><div class="bubble">¿Qué pasó hoy en clase?</div></div></div>
+      <div class="row" style="margin-top:10px"><label class="field">Fecha<input type="date" id="logDate" value="${today()}"></label></div>
+      <textarea id="logText" placeholder="Hoy vimos fracciones… Juan ayudó a sus compañeros… Recordar enviar circular…"></textarea>
+      <button class="btn" data-act="add-log">Anotar en la bitácora</button>
+    </div>
+    <div>
+      ${entries.length ? entries.map((e) => `<div class="log-entry"><div class="date">${esc(e.date)}<span class="tag">${e.bim}° bim.</span></div>
+        <div class="txt">${esc(e.text)}</div><button class="x-btn" data-act="del-log" data-id="${e.id}">🗑️</button></div>`).join("")
+        : `<div class="panel box empty"><p>La bitácora de este bimestre está vacía.</p></div>`}
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
+   VISTA: ARCHIVOS
+   ===================================================================== */
+function viewFiles() {
+  const canLink = "showSaveFilePicker" in window;
+  return `
+  <div class="strip two">
+    <div class="panel box file-card">
+      <h2>📗 Excel</h2>
+      <p>Exporta <b>todos los grupos y bimestres</b> en un solo libro de Excel (una hoja por grupo y bimestre, más el resumen anual).</p>
+      <div class="row">
+        <button class="btn green" data-act="export-xlsx">Descargar .xlsx</button>
+        <button class="btn white" data-act="export-csv">Descargar .csv (bimestre actual)</button>
+      </div>
+      <h3>¿Hiciste cambios en Excel?</h3>
+      <p class="hint">Subí el archivo aquí y los cambios (notas, estudiantes nuevos, actividades nuevas) se pasan a la página. Funciona con .xlsx, .xls, .ods y .csv. No cambies el nombre de las hojas ni la primera columna.</p>
+      <label class="btn blue">📥 Importar desde Excel<input type="file" accept=".xlsx,.xls,.ods,.csv" data-act="import-xlsx" hidden></label>
+    </div>
+
+    <div class="panel box file-card">
+      <h2>📘 Word</h2>
+      <p>Crea un informe con las notas de cada bimestre y el resumen anual, listo para imprimir o editar en Word.</p>
+      <div class="row">
+        <button class="btn blue" data-act="export-doc">Informe del grupo actual</button>
+        <button class="btn white" data-act="export-doc-all">Informe de todos los grupos</button>
+      </div>
+    </div>
+
+    <div class="panel box file-card">
+      <h2>💾 Respaldo en .txt</h2>
+      <p>Todo se guarda solo en este navegador. Igual, ¡hacé respaldos! El archivo .txt guarda <b>todo</b> (grupos, notas, bitácora) y se puede volver a cargar en cualquier compu.</p>
+      <div class="row">
+        <button class="btn" data-act="backup-txt">Descargar respaldo .txt</button>
+        <label class="btn white">📂 Cargar respaldo .txt<input type="file" accept=".txt,.json" data-act="restore-txt" hidden></label>
+      </div>
+      ${canLink ? `<h3>Guardado automático en un archivo</h3>
+      <p class="hint">Elegí un archivo .txt (por ejemplo en tu carpeta de Documentos o Google Drive) y la página lo va a actualizar sola en cada cambio.</p>
+      <button class="btn white" data-act="link-file">${fileHandle ? `🔗 Vinculado a ${esc(fileHandle.name)}` : "🔗 Vincular archivo .txt"}</button>` : ""}
+      <p class="hint">Último guardado: ${S.savedAt ? new Date(S.savedAt).toLocaleString("es-CR") : "—"}</p>
+    </div>
+
+    <div class="panel box file-card">
+      <h2>🧹 Empezar de cero</h2>
+      <p class="hint">Borra todo lo que hay en este navegador. Descargá un respaldo antes.</p>
+      <button class="btn red" data-act="reset-all">Borrar todo</button>
+    </div>
+  </div>`;
+}
+
+function emptyCard(pose, msg, actions = "") {
+  return `<div class="panel box empty"><div class="avatar ${pose}"></div><h2>${msg}</h2><div class="row" style="justify-content:center;margin-top:10px">${actions}</div></div>`;
+}
+
+/* =====================================================================
+   EVENTOS
+   ===================================================================== */
+function onViewClick(e) {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.tagName === "INPUT" || el.tagName === "SELECT") return;
+  const act = el.dataset.act;
+  const g = G();
+  const fn = {
+    goto() { e.preventDefault(); S.ui.view = el.dataset.view; save(); render(); },
+    "add-activity"() { activityModal(null, el.dataset.comp); },
+    "edit-activity"() { activityModal(g.activities.find((a) => a.id === el.dataset.id)); },
+    "del-activity"() {
+      const a = g.activities.find((x) => x.id === el.dataset.id);
+      confirmModal(`¿Borrar la actividad “${a.name}” y sus notas?`, () => {
+        g.activities = g.activities.filter((x) => x.id !== a.id); delete g.scores[a.id]; save(); render(); toast("Actividad borrada", "pop");
+      });
+    },
+    "add-student"() {
+      const inp = $("#newStudent"); const name = inp.value.trim(); if (!name) return;
+      g.students.push({ id: uid(), name }); save(); render(); $("#newStudent").focus(); toast(`¡Bienvenido/a ${name}!`);
+    },
+    "bulk-students"() {
+      const names = $("#bulkStudents").value.split(/\r?\n/).map((s) => s.replace(/^\s*\d+[.)-]?\s*/, "").trim()).filter(Boolean);
+      const existing = new Set(g.students.map((s) => normName(s.name)));
+      let n = 0;
+      names.forEach((name) => { if (!existing.has(normName(name))) { g.students.push({ id: uid(), name }); existing.add(normName(name)); n++; } });
+      save(); render(); toast(`${n} estudiante(s) agregados`);
+    },
+    "del-student"() {
+      const s = g.students.find((x) => x.id === el.dataset.id);
+      confirmModal(`¿Quitar a ${s.name} del grupo? Se borran sus notas.`, () => {
+        g.students = g.students.filter((x) => x.id !== s.id);
+        Object.values(g.scores).forEach((m) => delete m[s.id]);
+        save(); render(); toast("Estudiante quitado", "pop");
+      });
+    },
+    "rename-group"() { const v = $("#groupName").value.trim(); if (v) { g.name = v; save(); render(); toast("Nombre guardado"); } },
+    "del-group"() {
+      if (S.groups.length === 1) return toast("Tiene que quedar al menos un grupo", "oops");
+      confirmModal(`¿Borrar el grupo “${g.name}” con todas sus notas?`, () => {
+        S.groups = S.groups.filter((x) => x.id !== g.id); S.ui.groupId = S.groups[0].id; save(); render(); toast("Grupo borrado", "pop");
+      });
+    },
+    "add-comp"() { g.components.push({ key: el.dataset.key, name: el.dataset.name, weight: 0 }); save(); render(); },
+    "add-comp-custom"() {
+      promptModal("Nuevo rubro", "Nombre del rubro", "", (name) => {
+        if (!name) return; g.components.push({ key: "x" + uid().slice(0, 4), name, weight: 0 }); save(); render();
+      });
+    },
+    "del-comp"() {
+      const c = g.components[+el.dataset.i];
+      confirmModal(`¿Quitar el rubro “${c.name}”? Se borran sus actividades y notas.`, () => {
+        g.activities.filter((a) => a.comp === c.key).forEach((a) => delete g.scores[a.id]);
+        g.activities = g.activities.filter((a) => a.comp !== c.key);
+        g.components.splice(+el.dataset.i, 1); save(); render();
+      });
+    },
+    "add-log"() {
+      const text = $("#logText").value.trim(); if (!text) return;
+      const date = $("#logDate").value || today();
+      g.log.push({ id: uid(), date, bim: S.ui.bim || 1, text }); save(); render(); toast("Anotado ✍️", "tweet");
+    },
+    "del-log"() { confirmModal("¿Borrar esta nota de la bitácora?", () => { g.log = g.log.filter((x) => x.id !== el.dataset.id); save(); render(); }); },
+    "export-xlsx"() { exportXlsx(); },
+    "export-csv"() { exportCsv(); },
+    "export-doc"() { exportDoc([G()]); },
+    "export-doc-all"() { exportDoc(S.groups); },
+    "backup-txt"() { download(`bitacora-silvia-${S.year}-${today()}.txt`, JSON.stringify(S, null, 2), "text/plain"); toast("Respaldo descargado 💾"); },
+    async "link-file"() {
+      try {
+        fileHandle = await window.showSaveFilePicker({ suggestedName: `bitacora-silvia-${S.year}.txt`, types: [{ description: "Texto", accept: { "text/plain": [".txt"] } }] });
+        save(); render(); toast(`Vinculado a ${fileHandle.name} 🔗`);
+      } catch (_) { /* cancelado */ }
+    },
+    "reset-all"() {
+      confirmModal("¿Seguro? Se borra TODO lo guardado en este navegador.", () => {
+        S = defaultState(); fileHandle = null; save(); render(); toast("Listo, todo en blanco", "pop");
+      });
+    },
+  }[act];
+  if (fn) fn();
+}
+
+function onViewInput(e) {
+  const el = e.target;
+  if (el.classList.contains("score")) {
+    const g = G();
+    const v = num(el.value);
+    const max = Number(el.dataset.max);
+    el.classList.toggle("bad", el.value !== "" && (v === null || v < 0 || v > max));
+    g.scores[el.dataset.aid] ||= {};
+    if (el.value.trim() === "") delete g.scores[el.dataset.aid][el.dataset.sid];
+    else if (v !== null) g.scores[el.dataset.aid][el.dataset.sid] = v;
+    save(); refreshCalcs();
+  }
+  if (el.dataset.act === "comp-weight" || el.dataset.act === "comp-name") {
+    const g = G(); const c = g.components[+el.dataset.i];
+    if (el.dataset.act === "comp-weight") c.weight = num(el.value) ?? 0; else c.name = el.value;
+    save();
+    const total = g.components.reduce((a, c) => a + (Number(c.weight) || 0), 0);
+    const tl = $("#totalLine");
+    tl.className = total === 100 ? "total-ok" : "total-bad";
+    tl.innerHTML = `Total: <b>${fmt(total)}%</b> ${total === 100 ? "✓" : "(debería ser 100%)"}`;
+  }
+}
+
+function onViewChange(e) {
+  const el = e.target, act = el.dataset.act, g = G();
+  if (act === "rename-student") {
+    const s = g.students.find((x) => x.id === el.dataset.id); if (s && el.value.trim()) { s.name = el.value.trim(); save(); }
+  } else if (act === "set-year") { S.year = num(el.value) || S.year; save(); renderChrome(); }
+  else if (act === "set-bims") { S.bimestres = +el.value; if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
+  else if (act === "set-pass") { S.passMark = num(el.value) ?? 70; save(); }
+  else if (act === "import-xlsx" && el.files[0]) { importSpreadsheet(el.files[0]); el.value = ""; }
+  else if (act === "restore-txt" && el.files[0]) { restoreTxt(el.files[0]); el.value = ""; }
+}
+
+function onViewKey(e) {
+  const el = e.target;
+  if (e.key === "Enter" && el.id === "newStudent") { e.preventDefault(); $("[data-act=add-student]").click(); return; }
+  if (!el.classList.contains("score")) return;
+  if (["Enter", "ArrowDown", "ArrowUp"].includes(e.key)) {
+    e.preventDefault();
+    const col = $$(`input.score[data-aid="${el.dataset.aid}"]`);
+    const i = col.indexOf(el);
+    const next = col[e.key === "ArrowUp" ? i - 1 : i + 1];
+    if (next) { next.focus(); next.select(); }
+  }
+}
+
+/* ---------------- modales ---------------- */
+function openModal(html, onReady) {
+  $("#modalCard").innerHTML = html;
+  $("#modal").classList.remove("hidden");
+  onReady && onReady($("#modalCard"));
+  const first = $("#modalCard input, #modalCard select");
+  first && first.focus();
+}
+function closeModal() { $("#modal").classList.add("hidden"); }
+$("#modal").addEventListener("click", (e) => { if (e.target.id === "modal" || e.target.dataset.close !== undefined) closeModal(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeModal(); });
+
+function promptModal(title, label, value, cb) {
+  openModal(`<h2>${esc(title)}</h2><label class="field">${esc(label)}<input id="mIn" value="${esc(value)}"></label>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Listo</button></div>`, (c) => {
+    const ok = () => { const v = $("#mIn").value.trim(); closeModal(); cb(v); };
+    $("#mOk", c).onclick = ok;
+    $("#mIn", c).onkeydown = (e) => e.key === "Enter" && ok();
+  });
+}
+function confirmModal(msg, cb) {
+  Sounds.play("oops");
+  openModal(`<h2>¡Ojo!</h2><p>${esc(msg)}</p>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>No</button><button class="btn red" id="mOk">Sí</button></div>`, (c) => {
+    $("#mOk", c).onclick = () => { closeModal(); cb(); };
+  });
+}
+function activityModal(a, compKey) {
+  const g = G();
+  const isNew = !a;
+  a ||= { id: uid(), bim: S.ui.bim, comp: compKey, name: "", max: 10, date: today() };
+  const c = compByKey(g, a.comp);
+  const n = g.activities.filter((x) => x.bim === a.bim && x.comp === a.comp).length + 1;
+  openModal(`<h2>${isNew ? "Nueva actividad" : "Editar actividad"} · ${esc(c?.name || "")}</h2>
+    <label class="field">Nombre<input id="aName" value="${esc(a.name || (isNew ? `${c?.name?.split(" ")[0] || "Actividad"} ${n}` : ""))}"></label>
+    <div class="row">
+      <label class="field">Puntos totales<input id="aMax" type="number" min="0.5" step="0.5" value="${a.max}"></label>
+      <label class="field">Fecha<input id="aDate" type="date" value="${a.date || ""}"></label>
+    </div>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`, (cEl) => {
+    const ok = () => {
+      a.name = $("#aName").value.trim() || "Actividad";
+      a.max = num($("#aMax").value) || 10;
+      a.date = $("#aDate").value;
+      if (isNew) g.activities.push(a);
+      closeModal(); save(); render(); toast(isNew ? "Actividad agregada 📌" : "Actividad actualizada");
+    };
+    $("#mOk", cEl).onclick = ok;
+    $("#aName", cEl).onkeydown = (e) => e.key === "Enter" && ok();
+  });
+}
+
+/* =====================================================================
+   ARCHIVOS: descarga / respaldo
+   ===================================================================== */
+function download(filename, content, type) {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url; a.download = filename; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 500);
+}
+
+function restoreTxt(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const d = JSON.parse(r.result);
+      if (!d.groups) throw new Error("formato");
+      confirmModal("Esto reemplaza lo que hay ahora con el respaldo. ¿Continuar?", () => {
+        S = migrate(d); save(); render(); toast("Respaldo cargado 📂");
+      });
+    } catch (e) { toast("Ese archivo no parece un respaldo de la bitácora", "oops"); }
+  };
+  r.readAsText(file);
+}
+
+/* ---------------- Excel ---------------- */
+const sheetName = (g, b) => `${b}B - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31);
+const actHeader = (g, a) => `${compByKey(g, a.comp)?.name || a.comp}: ${a.name} /${a.max}`;
+
+function bimSheetRows(g, bim) {
+  const comps = g.components;
+  const acts = comps.flatMap((c) => g.activities.filter((a) => a.bim === bim && a.comp === c.key));
+  const header = ["Estudiante", ...acts.map((a) => actHeader(g, a)), ...comps.map((c) => `% ${c.name} (${c.weight}%)`), "Nota bimestre"];
+  const rows = [...g.students].sort(sortByName).map((s) => {
+    const res = bimGrade(g, s.id, bim);
+    return [
+      s.name,
+      ...acts.map((a) => g.scores[a.id]?.[s.id] ?? ""),
+      ...comps.map((c) => (res.parts[c.key].aporte === null ? "" : round(res.parts[c.key].aporte))),
+      res.total === null ? "" : round(res.total),
+    ];
+  });
+  return { header, rows, acts };
+}
+
+function exportXlsx() {
+  const wb = XLSX.utils.book_new();
+  const meta = [["sheet", "col", "groupId", "activityId", "bim"]];
+  for (const g of S.groups) {
+    for (let b = 1; b <= S.bimestres; b++) {
+      const { header, rows, acts } = bimSheetRows(g, b);
+      const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+      ws["!cols"] = [{ wch: 30 }, ...header.slice(1).map((h) => ({ wch: Math.min(28, Math.max(10, h.length)) }))];
+      const name = uniqueSheet(wb, sheetName(g, b));
+      XLSX.utils.book_append_sheet(wb, ws, name);
+      acts.forEach((a, i) => meta.push([name, i + 1, g.id, a.id, b]));
+      meta.push([name, 0, g.id, "", b]);
+    }
+    // anual
+    const head = ["Estudiante", ...Array.from({ length: S.bimestres }, (_, i) => `${i + 1}° Bimestre`), "Promedio anual"];
+    const rows = [...g.students].sort(sortByName).map((s) => [s.name,
+      ...Array.from({ length: S.bimestres }, (_, i) => { const t = bimGrade(g, s.id, i + 1).total; return t === null ? "" : round(t); }),
+      (() => { const y = yearGrade(g, s.id); return y === null ? "" : round(y); })()]);
+    const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
+    ws["!cols"] = [{ wch: 30 }, ...head.slice(1).map(() => ({ wch: 14 }))];
+    XLSX.utils.book_append_sheet(wb, ws, uniqueSheet(wb, `Anual - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31)));
+  }
+  const metaWs = XLSX.utils.aoa_to_sheet(meta);
+  XLSX.utils.book_append_sheet(wb, metaWs, "_no_tocar");
+  wb.Workbook = { Sheets: wb.SheetNames.map((n) => ({ name: n, Hidden: n === "_no_tocar" ? 1 : 0 })) };
+  XLSX.writeFile(wb, `notas-silvia-${S.year}.xlsx`);
+  toast("Excel descargado 📗");
+}
+
+function uniqueSheet(wb, name) {
+  let n = name, i = 2;
+  while (wb.SheetNames.includes(n)) n = name.slice(0, 28) + " " + i++;
+  return n;
+}
+
+function exportCsv() {
+  const g = G();
+  const bim = S.ui.bim || 1;
+  const { header, rows } = bimSheetRows(g, bim);
+  const ws = XLSX.utils.aoa_to_sheet([header, ...rows]);
+  const csv = XLSX.utils.sheet_to_csv(ws, { FS: ";" });
+  download(`notas-${g.name}-${bim}B-${S.year}.csv`, "\ufeff" + csv, "text/csv;charset=utf-8");
+  toast("CSV descargado");
+}
+
+/** Importa un libro de Excel/CSV y aplica cambios: notas, estudiantes nuevos y actividades nuevas. */
+function importSpreadsheet(file) {
+  const r = new FileReader();
+  r.onload = () => {
+    try {
+      const wb = XLSX.read(r.result, { type: "array" });
+      const meta = {};
+      if (wb.Sheets["_no_tocar"]) {
+        XLSX.utils.sheet_to_json(wb.Sheets["_no_tocar"]).forEach((m) => {
+          (meta[m.sheet] ||= { cols: {} });
+          meta[m.sheet].groupId = m.groupId; meta[m.sheet].bim = Number(m.bim);
+          if (m.activityId) meta[m.sheet].cols[m.col] = m.activityId;
+        });
+      }
+      let changed = 0, newSt = 0, newAct = 0, sheetsUsed = 0;
+      for (const name of wb.SheetNames) {
+        if (name === "_no_tocar" || /^Anual/i.test(name)) continue;
+        // ¿a qué grupo y bimestre pertenece la hoja?
+        let g, bim;
+        if (meta[name]) { g = S.groups.find((x) => x.id === meta[name].groupId); bim = meta[name].bim; }
+        if (!g) {
+          const m = name.match(/^(\d+)B\s*-\s*(.+)$/);
+          if (m) { bim = +m[1]; g = S.groups.find((x) => normName(sheetName(x, bim)) === normName(name)) || S.groups.find((x) => normName(x.name) === normName(m[2])); }
+        }
+        if (!g && wb.SheetNames.length === 1) { g = G(); bim = S.ui.bim || 1; } // CSV suelto → grupo y bimestre actuales
+        if (!g || !bim) continue;
+        sheetsUsed++;
+        const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
+        if (!aoa.length) continue;
+        const header = aoa[0].map(String);
+        // columnas → actividades
+        const colAct = {};
+        header.forEach((h, ci) => {
+          if (ci === 0 || !h.trim()) return;
+          if (/^%|^Nota bimestre/i.test(h)) return;
+          let aid = meta[name]?.cols[ci];
+          let act = aid && g.activities.find((a) => a.id === aid);
+          if (!act) act = g.activities.find((a) => a.bim === bim && normName(actHeader(g, a)) === normName(h));
+          if (!act) {
+            // columna nueva: “Rubro: Nombre /max”
+            const m = h.match(/^(.+?):\s*(.+?)\s*\/\s*([\d.,]+)\s*$/);
+            const comp = m && g.components.find((c) => normName(c.name) === normName(m[1]));
+            if (!comp) return;
+            act = { id: uid(), bim, comp: comp.key, name: m[2], max: num(m[3]) || 10, date: "" };
+            g.activities.push(act); newAct++;
+          } else {
+            // ¿cambió el nombre o los puntos en Excel?
+            const m = h.match(/^(.+?):\s*(.+?)\s*\/\s*([\d.,]+)\s*$/);
+            if (m) { act.name = m[2]; act.max = num(m[3]) || act.max; }
+          }
+          colAct[ci] = act;
+        });
+        for (const row of aoa.slice(1)) {
+          const sname = String(row[0] || "").trim();
+          if (!sname) continue;
+          let st = g.students.find((s) => normName(s.name) === normName(sname));
+          if (!st) { st = { id: uid(), name: sname }; g.students.push(st); newSt++; }
+          for (const [ci, act] of Object.entries(colAct)) {
+            const raw = row[ci];
+            const v = num(raw);
+            g.scores[act.id] ||= {};
+            const prev = g.scores[act.id][st.id];
+            if (raw === "" || raw === null) { if (prev !== undefined) { delete g.scores[act.id][st.id]; changed++; } }
+            else if (v !== null && v !== prev) { g.scores[act.id][st.id] = v; changed++; }
+          }
+        }
+      }
+      if (!sheetsUsed) return toast("No encontré hojas de bimestre en ese archivo", "oops");
+      save(); render();
+      toast(`Importado: ${changed} nota(s) cambiadas, ${newSt} estudiante(s) y ${newAct} actividad(es) nuevas`);
+    } catch (e) {
+      console.error(e); toast("No pude leer ese archivo de Excel", "oops");
+    }
+  };
+  r.readAsArrayBuffer(file);
+}
+
+/* ---------------- Word (.doc en HTML, Word lo abre directo) ---------------- */
+function exportDoc(groups) {
+  const css = `body{font-family:Calibri,Arial,sans-serif;font-size:11pt}h1{font-size:20pt;color:#c8261c}h2{font-size:15pt;margin-top:18pt}
+    table{border-collapse:collapse;width:100%;margin:6pt 0}th,td{border:1px solid #555;padding:3pt 5pt;text-align:center;font-size:9.5pt}
+    th{background:#ffe68a}td.n{text-align:left}.log{border-left:3px solid #e0362a;padding-left:8pt;margin:4pt 0}`;
+  let body = `<h1>Bitácora de la Maestra ${esc(S.teacher)}</h1><p>Curso lectivo ${S.year} · generado el ${new Date().toLocaleDateString("es-CR")}</p>`;
+  for (const g of groups) {
+    body += `<h2>Grupo ${esc(g.name)}</h2>`;
+    body += `<p>Rubros: ${g.components.map((c) => `${esc(c.name)} ${c.weight}%`).join(" · ")}</p>`;
+    for (let b = 1; b <= S.bimestres; b++) {
+      const { header, rows, acts } = bimSheetRows(g, b);
+      if (!acts.length) continue;
+      body += `<h3>${b}° Bimestre</h3><table><tr>${header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
+        ${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === 0 ? ' class="n"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
+    }
+    body += `<h3>Resumen anual</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${i + 1}° Bim.</th>`).join("")}<th>Promedio</th><th>Condición</th></tr>`;
+    [...g.students].sort(sortByName).forEach((s) => {
+      const y = yearGrade(g, s.id);
+      body += `<tr><td class="n">${esc(s.name)}</td>${Array.from({ length: S.bimestres }, (_, i) => `<td>${fmt(bimGrade(g, s.id, i + 1).total)}</td>`).join("")}
+        <td><b>${fmt(y)}</b></td><td>${y === null ? "—" : y >= S.passMark ? "Aprobado" : "Reforzar"}</td></tr>`;
+    });
+    body += `</table>`;
+    if (g.log.length) {
+      body += `<h3>Bitácora</h3>` + [...g.log].sort((a, b) => a.date.localeCompare(b.date))
+        .map((e) => `<div class="log"><b>${esc(e.date)}</b> (${e.bim}° bim.) — ${esc(e.text).replace(/\n/g, "<br>")}</div>`).join("");
+    }
+  }
+  const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
+    <head><meta charset="utf-8"><title>Bitácora</title><style>${css}</style></head><body>${body}</body></html>`;
+  const name = groups.length === 1 ? `informe-${groups[0].name}-${S.year}.doc` : `informe-todos-${S.year}.doc`;
+  download(name, "\ufeff" + html, "application/msword");
+  toast("Informe de Word descargado 📘");
+}
+
+/* ---------------- arranque ---------------- */
+initIntro();
+initApp();
