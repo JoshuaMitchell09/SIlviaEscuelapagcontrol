@@ -64,6 +64,8 @@ function defaultState() {
     bimestres: 4,
     passMark: 70,
     groups: [g],
+    reminders: [], // {id, text, date, done}
+    lastBackup: null,
     ui: { groupId: g.id, bim: 1, view: "grades" },
     savedAt: null,
   };
@@ -87,6 +89,7 @@ function migrate(d) {
     g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
     g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
   });
+  if (!Array.isArray(s.reminders)) s.reminders = [];
   if (!s.groups.find((g) => g.id === s.ui.groupId)) s.ui.groupId = s.groups[0].id;
   return s;
 }
@@ -168,26 +171,170 @@ function pill(n) {
    ===================================================================== */
 function initIntro() {
   const intro = $("#intro"), wrap = $("#houseWrap");
+  // título letra por letra
+  const t = $("#introTitle");
+  t.innerHTML = [...t.textContent].map((ch, i) => ch === " " ? " " : `<span style="animation-delay:${0.2 + i * 0.04}s">${esc(ch)}</span>`).join("");
+  // Silvia lista adentro de la casita
+  $("#introSilvia").innerHTML = SILVIA_SVG;
+  // "toc toc" para invitar a abrir
+  const knock = $("#knock");
+  const knockLoop = setInterval(() => {
+    if (wrap.classList.contains("open")) return clearInterval(knockLoop);
+    wrap.classList.remove("knocking"); void wrap.offsetWidth; wrap.classList.add("knocking");
+    knock.classList.add("show"); setTimeout(() => knock.classList.remove("show"), 1300);
+  }, 3500);
+  setTimeout(() => knock.classList.add("show"), 1600);
+
   const open = () => {
     if (wrap.classList.contains("open")) return;
+    clearInterval(knockLoop);
     Sounds.play("creak");
     wrap.classList.add("wiggle");
     setTimeout(() => wrap.classList.add("open"), 250);
-    setTimeout(() => Sounds.play("boing"), 750);
-    setTimeout(() => Sounds.play("jingle"), 1300);
-    setTimeout(() => Sounds.play("tweet"), 2600);
+    const silvia = $("#introSilvia");
+    setTimeout(() => { silvia.classList.add("walking"); Sounds.play("boing"); }, 950);
+    setTimeout(() => {
+      silvia.classList.remove("walking"); silvia.classList.add("waving");
+      Sounds.play("jingle"); confetti();
+      typeSpeech(welcomeText());
+    }, 3200);
+    setTimeout(() => $("#welcomeCard")?.classList.add("show"), 3600);
+    setTimeout(() => Sounds.play("tweet"), 4800);
     $("#btnOpen").classList.add("hidden");
-    $("#btnEnter").classList.remove("hidden");
+    setTimeout(() => $("#btnEnter").classList.remove("hidden"), 3400);
   };
   const enter = (fast) => {
     if (!fast) Sounds.play("pop");
     intro.classList.add("zoom-out");
-    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); }, fast ? 0 : 900);
+    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); Walker.start(); }, fast ? 0 : 900);
   };
   $("#btnOpen").onclick = open;
   wrap.onclick = open;
   $("#btnEnter").onclick = () => enter(false);
   $("#btnSkip").onclick = () => enter(true);
+  // tarjeta de bienvenida con la caricatura
+  $(".intro-actions").insertAdjacentHTML("afterbegin", `<div class="panel welcome-card" id="welcomeCard"><div class="avatar pose-teacher"></div>
+    <div><b>${new Date().toLocaleDateString("es-CR", { weekday: "long", day: "numeric", month: "long" })}</b><br>${S.groups.reduce((a, g) => a + g.students.length, 0)} estudiantes · ${S.groups.length} grupo(s)</div></div>`);
+}
+
+function welcomeText() {
+  const h = new Date().getHours();
+  const saludo = h < 12 ? "¡Buenos días" : h < 18 ? "¡Buenas tardes" : "¡Buenas noches";
+  const n = getReminders().length;
+  return `${saludo}, maestra Silvia! 🍎 Bienvenida a tu bitácora. ${n ? `Hoy tenés ${n} recordatorio${n > 1 ? "s" : ""}.` : "¡Todo está al día!"}`;
+}
+
+function typeSpeech(text) {
+  const sp = $("#introSpeech");
+  sp.classList.add("typing");
+  let i = 0;
+  const chars = [...text];
+  const tick = () => {
+    sp.innerHTML = esc(chars.slice(0, i).join("")) + '<span class="caret"></span>';
+    if (i++ < chars.length) setTimeout(tick, 38);
+    else sp.innerHTML = esc(text);
+  };
+  tick();
+}
+
+function confetti() {
+  const colors = ["#ffd84d", "#ff8b7e", "#7cc6f2", "#9fe08f", "#c5a8ff", "#ffffff"];
+  for (let i = 0; i < 60; i++) {
+    const c = document.createElement("div");
+    c.className = "confetti";
+    c.style.left = Math.random() * 100 + "vw";
+    c.style.background = colors[i % colors.length];
+    c.style.borderRadius = i % 3 === 0 ? "50%" : "2px";
+    c.style.animationDuration = 2.2 + Math.random() * 2 + "s";
+    c.style.animationDelay = Math.random() * 0.8 + "s";
+    document.body.appendChild(c);
+    setTimeout(() => c.remove(), 5500);
+  }
+}
+
+/* =====================================================================
+   RECORDATORIOS (los que ella escribe + los automáticos de lo que falta)
+   ===================================================================== */
+const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+
+function getReminders() {
+  const out = [];
+  const t = today();
+  for (const r of S.reminders) {
+    if (r.done) continue;
+    const go = { view: "reminders" };
+    if (r.date && r.date < t) out.push({ pri: 0, text: `⏰ Se pasó la fecha (${r.date}): ${r.text}`, go });
+    else if (r.date === t) out.push({ pri: 0, text: `📌 Hoy: ${r.text}`, go });
+    else if (r.date && daysBetween(t, r.date) <= 3) out.push({ pri: 1, text: `🗓️ Pronto (${r.date}): ${r.text}`, go });
+    else if (!r.date) out.push({ pri: 2, text: `📝 Pendiente: ${r.text}`, go });
+  }
+  const bim = S.ui.bim || 1;
+  for (const g of S.groups) {
+    if (!g.students.length) { out.push({ pri: 1, text: `🧒 El grupo ${g.name} todavía no tiene estudiantes.`, go: { view: "students", groupId: g.id } }); continue; }
+    const total = g.components.reduce((a, c) => a + (Number(c.weight) || 0), 0);
+    if (total !== 100) out.push({ pri: 1, text: `⚖️ Los porcentajes de ${g.name} suman ${fmt(total)}%, no 100%.`, go: { view: "setup", groupId: g.id } });
+    for (const a of g.activities.filter((a) => a.bim === bim)) {
+      const missing = g.students.filter((s) => num(g.scores[a.id]?.[s.id]) === null).length;
+      if (missing) out.push({ pri: 1, text: `✏️ Faltan ${missing} nota${missing > 1 ? "s" : ""} en “${a.name}” (${g.name}, ${bim}° bim.).`, go: { view: "grades", groupId: g.id, bim } });
+    }
+    for (const c of g.components) {
+      if (Number(c.weight) > 0 && !g.activities.some((a) => a.bim === bim && a.comp === c.key))
+        out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${bim}° bimestre de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
+    }
+  }
+  const hasData = S.groups.some((g) => g.students.length);
+  if (hasData && (!S.lastBackup || daysBetween(S.lastBackup.slice(0, 10), t) >= 7))
+    out.push({ pri: 2, text: "💾 Hace rato no hacés un respaldo. ¡Descargá el .txt o el Excel!", go: { view: "files" } });
+  const dow = new Date().getDay();
+  if (hasData && dow >= 1 && dow <= 5 && !G().log.some((e) => e.date === t))
+    out.push({ pri: 3, text: "📝 ¿Anotamos algo en la bitácora de hoy?", go: { view: "log" } });
+  return out.sort((a, b) => a.pri - b.pri);
+}
+window.getReminders = getReminders;
+
+window.goToReminder = (go) => {
+  if (go.groupId) S.ui.groupId = go.groupId;
+  if (go.bim) S.ui.bim = go.bim;
+  if (go.view) S.ui.view = go.view;
+  save(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
+};
+
+function viewReminders() {
+  const t = today();
+  const mine = [...S.reminders].sort((a, b) => (a.done - b.done) || (a.date || "9999").localeCompare(b.date || "9999"));
+  const auto = getReminders().filter((r) => r.go.view !== "reminders");
+  return `
+  <div class="strip two">
+    <div class="panel box">
+      <div class="hello"><div class="avatar mid pose-teacher"></div>
+        <div><h2>⏰ Mis recordatorios</h2><div class="bubble">Escribilos aquí y yo te los voy diciendo mientras camino por la pantalla 😉</div></div></div>
+      <div class="row" style="margin-top:12px">
+        <input id="remText" placeholder="Ej. Entregar notas a dirección" style="flex:1;min-width:200px">
+        <input id="remDate" type="date">
+        <button class="btn" data-act="add-rem">Agregar</button>
+      </div>
+      ${mine.length ? `<ul class="rem-list">${mine.map((r) => {
+        const cls = !r.date ? "" : r.date < t ? "late" : r.date === t ? "today" : "";
+        return `<li class="${r.done ? "done" : ""}"><input type="checkbox" data-act="toggle-rem" data-id="${r.id}" ${r.done ? "checked" : ""}>
+          <span class="rt">${esc(r.text)}</span>${r.date ? `<span class="due ${cls}">${esc(r.date)}</span>` : ""}
+          <button class="x-btn" data-act="del-rem" data-id="${r.id}">🗑️</button></li>`;
+      }).join("")}</ul>` : `<p class="hint">Todavía no hay recordatorios.</p>`}
+    </div>
+    <div class="panel box">
+      <h2>🔎 Lo que falta (automático)</h2>
+      <p class="hint">Revisa notas vacías, porcentajes, respaldos y la bitácora del ${S.ui.bim || 1}° bimestre.</p>
+      ${auto.length ? `<ul class="rem-list">${auto.map((r, i) => `<li><span class="rt">${esc(r.text)}</span>
+        <button class="btn small white" data-act="go-auto" data-i="${i}">Ir ➜</button></li>`).join("")}</ul>`
+        : `<div class="empty"><div class="avatar pose-beach"></div><p>¡Todo al día! A disfrutar 🌴</p></div>`}
+    </div>
+  </div>`;
+}
+
+function updateRemCount() {
+  const n = getReminders().length;
+  const el = $("#remCount");
+  if (!el) return;
+  el.textContent = n; el.classList.toggle("hidden", !n);
 }
 
 /* =====================================================================
@@ -208,12 +355,13 @@ function renderChrome() {
 function render() {
   renderChrome();
   const v = $("#view");
-  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles };
+  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders };
   v.innerHTML = (views[S.ui.view] || viewGrades)();
   afterRender();
 }
 
 function afterRender() {
+  updateRemCount();
   if (S.ui.view === "grades" && S.ui.bim !== 0) refreshCalcs();
 }
 
@@ -224,11 +372,12 @@ function initApp() {
     const g = newGroup(name);
     S.groups.push(g); S.ui.groupId = g.id; save(); render(); toast(`Grupo “${name}” creado ✨`);
   });
+  $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "¡Aquí ando! 🚶‍♀️" : "Silvia se fue a descansar 😴", "pop"); };
   $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
   $("#bimTabs").onclick = (e) => {
     const b = e.target.closest("[data-bim]"); if (!b) return;
     S.ui.bim = Number(b.dataset.bim);
-    if (S.ui.bim === 0 && !["grades", "files", "students", "setup"].includes(S.ui.view)) S.ui.view = "grades";
+    if (S.ui.bim === 0 && !["grades", "files", "students", "setup", "reminders"].includes(S.ui.view)) S.ui.view = "grades";
     save(); render(); Sounds.play("pop");
   };
   $(".tabs").onclick = (e) => {
@@ -570,11 +719,17 @@ function onViewClick(e) {
       g.log.push({ id: uid(), date, bim: S.ui.bim || 1, text }); save(); render(); toast("Anotado ✍️", "tweet");
     },
     "del-log"() { confirmModal("¿Borrar esta nota de la bitácora?", () => { g.log = g.log.filter((x) => x.id !== el.dataset.id); save(); render(); }); },
+    "add-rem"() {
+      const text = $("#remText").value.trim(); if (!text) return;
+      S.reminders.push({ id: uid(), text, date: $("#remDate").value, done: false }); save(); render(); toast("Recordatorio guardado ⏰", "tweet");
+    },
+    "del-rem"() { S.reminders = S.reminders.filter((r) => r.id !== el.dataset.id); save(); render(); },
+    "go-auto"() { const r = getReminders().filter((r) => r.go.view !== "reminders")[+el.dataset.i]; if (r) window.goToReminder(r.go); },
     "export-xlsx"() { exportXlsx(); },
     "export-csv"() { exportCsv(); },
     "export-doc"() { exportDoc([G()]); },
     "export-doc-all"() { exportDoc(S.groups); },
-    "backup-txt"() { download(`bitacora-silvia-${S.year}-${today()}.txt`, JSON.stringify(S, null, 2), "text/plain"); toast("Respaldo descargado 💾"); },
+    "backup-txt"() { S.lastBackup = new Date().toISOString(); save(); download(`bitacora-silvia-${S.year}-${today()}.txt`, JSON.stringify(S, null, 2), "text/plain"); toast("Respaldo descargado 💾"); },
     async "link-file"() {
       try {
         fileHandle = await window.showSaveFilePicker({ suggestedName: `bitacora-silvia-${S.year}.txt`, types: [{ description: "Texto", accept: { "text/plain": [".txt"] } }] });
@@ -600,7 +755,7 @@ function onViewInput(e) {
     g.scores[el.dataset.aid] ||= {};
     if (el.value.trim() === "") delete g.scores[el.dataset.aid][el.dataset.sid];
     else if (v !== null) g.scores[el.dataset.aid][el.dataset.sid] = v;
-    save(); refreshCalcs();
+    save(); refreshCalcs(); updateRemCount();
   }
   if (el.dataset.act === "comp-weight" || el.dataset.act === "comp-name") {
     const g = G(); const c = g.components[+el.dataset.i];
@@ -615,7 +770,9 @@ function onViewInput(e) {
 
 function onViewChange(e) {
   const el = e.target, act = el.dataset.act, g = G();
-  if (act === "rename-student") {
+  if (act === "toggle-rem") {
+    const r = S.reminders.find((x) => x.id === el.dataset.id); if (r) { r.done = el.checked; save(); render(); if (r.done) toast("¡Listo! ✅"); }
+  } else if (act === "rename-student") {
     const s = g.students.find((x) => x.id === el.dataset.id); if (s && el.value.trim()) { s.name = el.value.trim(); save(); }
   } else if (act === "set-year") { S.year = num(el.value) || S.year; save(); renderChrome(); }
   else if (act === "set-bims") { S.bimestres = +el.value; if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
@@ -626,6 +783,7 @@ function onViewChange(e) {
 
 function onViewKey(e) {
   const el = e.target;
+  if (e.key === "Enter" && el.id === "remText") { e.preventDefault(); $("[data-act=add-rem]").click(); return; }
   if (e.key === "Enter" && el.id === "newStudent") { e.preventDefault(); $("[data-act=add-student]").click(); return; }
   if (!el.classList.contains("score")) return;
   if (["Enter", "ArrowDown", "ArrowUp"].includes(e.key)) {
@@ -760,6 +918,7 @@ function exportXlsx() {
   XLSX.utils.book_append_sheet(wb, metaWs, "_no_tocar");
   wb.Workbook = { Sheets: wb.SheetNames.map((n) => ({ name: n, Hidden: n === "_no_tocar" ? 1 : 0 })) };
   XLSX.writeFile(wb, `notas-silvia-${S.year}.xlsx`);
+  S.lastBackup = new Date().toISOString(); save();
   toast("Excel descargado 📗");
 }
 

@@ -266,3 +266,89 @@ th.comp{background:var(--c)!important}
   .tabs,.bimestres,.top-controls,.foot,.no-print{display:none!important}
   .table-wrap{max-height:none;overflow:visible;box-shadow:none}
 }
+
+/* ================= FONDO DE PARQUE ================= */
+body{background:#e9f5df}
+.scene{position:fixed;inset:0;z-index:0;pointer-events:none}
+.scene-svg{width:100%;height:100%;display:block}
+.sc-cloud{animation:cloudMove linear infinite}
+@keyframes cloudMove{from{transform:translateX(-300px)}to{transform:translateX(1900px)}}
+.sc-waves{animation:waves 3s ease-in-out infinite alternate}
+@keyframes waves{to{transform:translateX(18px)}}
+.jet .j1{stroke-dasharray:14 18;animation:jet .6s linear infinite}
+.jet .j2{stroke-dasharray:10 14;animation:jet .5s linear infinite}
+@keyframes jet{to{stroke-dashoffset:-32}}
+.app{position:relative;z-index:1}
+.app .view .hint,.foot,.view>.row .hint{text-shadow:0 0 4px #fff,0 0 8px #fff}
+.foot{color:#334;background:#ffffffcc;border-radius:12px;padding:8px;margin:10px 0 130px}
+
+/* ================= INTRO animada ================= */
+.intro{background:transparent}
+.intro .sun{position:absolute;right:8%;top:6%}
+.intro-title h1 span{display:inline-block;opacity:0;transform:translateY(-60px) rotate(-20deg);animation:letterIn .6s cubic-bezier(.3,1.7,.5,1) forwards}
+@keyframes letterIn{to{opacity:1;transform:none}}
+.house-wrap.knocking{animation:knockAnim 1.2s ease-in-out}
+@keyframes knockAnim{10%,30%{transform:rotate(-2deg)}20%,40%{transform:rotate(2deg)}50%{transform:none}}
+.knock{position:absolute;left:-12%;top:52%;font-family:var(--title);font-size:24px;background:#fff;border:3px solid var(--ink);border-radius:14px;padding:2px 12px;
+  transform:rotate(-8deg) scale(0);transition:transform .3s cubic-bezier(.3,1.8,.5,1);z-index:6}
+.knock.show{transform:rotate(-8deg) scale(1)}
+.house-wrap.open .knock{display:none}
+.intro-silvia{position:absolute;left:38%;top:52%;width:24%;z-index:4;opacity:0;transform-origin:50% 100%;
+  transform:scale(.35);pointer-events:none}
+.house-wrap.open .intro-silvia{animation:emerge 2.4s ease-out .7s forwards}
+@keyframes emerge{
+  0%{opacity:0;transform:translate(0,30%) scale(.35)}
+  15%{opacity:1;transform:translate(0,25%) scale(.5)}
+  100%{opacity:1;transform:translate(210%,-6%) scale(1.25)}
+}
+.intro-silvia .w-svg{width:100%;height:auto;overflow:visible}
+.speech{left:auto;right:-62%;top:0%;width:240px;transition:all .4s cubic-bezier(.3,1.8,.5,1)}
+.house-wrap.open .speech{transition-delay:0s}
+.speech.typing{opacity:1;transform:scale(1)}
+.house-wrap.open .speech:not(.typing){opacity:0;transform:scale(.4)}
+.speech .caret{display:inline-block;width:2px;height:1em;background:#222;vertical-align:-2px;animation:blink .7s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media (max-width:800px){.speech{right:-10%;top:-45%}.house-wrap.open .intro-silvia{animation-name:emergeSm}}
+@keyframes emergeSm{0%{opacity:0;transform:scale(.35)}15%{opacity:1;transform:translate(0,25%) scale(.5)}100%{opacity:1;transform:translate(120%,0) scale(1)}}
+.confetti{position:fixed;top:-20px;width:12px;height:16px;border:2px solid var(--ink);z-index:20;pointer-events:none;animation:fall linear forwards}
+@keyframes fall{to{transform:translateY(110vh) rotate(720deg)}}
+.welcome-card{display:flex;align-items:center;gap:12px;padding:8px 16px;opacity:0;transform:translateY(20px);transition:all .5s cubic-bezier(.3,1.6,.5,1)}
+.welcome-card.show{opacity:1;transform:none}
+.welcome-card .avatar{width:70px;height:70px}
+
+/* ================= SILVIA CAMINANTE ================= */
+.walker{position:fixed;left:0;bottom:6px;width:110px;z-index:30;pointer-events:none}
+.walker .w-svg{width:110px;height:auto;display:block;cursor:pointer;pointer-events:auto;transition:transform .2s;overflow:visible}
+.w-svg .legL,.w-svg .legR{transform-origin:53px 150px}
+.w-svg .legR{transform-origin:67px 150px}
+.w-svg .armR{transform-origin:80px 84px;transition:transform .3s}
+.w-svg .armL{transform-origin:40px 84px}
+.walking .legL{animation:legA .45s ease-in-out infinite alternate}
+.walking .legR{animation:legA .45s ease-in-out infinite alternate-reverse}
+.walking .armR{animation:armSwing .45s ease-in-out infinite alternate}
+.walking .w-body{animation:bob .225s ease-in-out infinite alternate}
+@keyframes legA{from{transform:rotate(20deg)}to{transform:rotate(-20deg)}}
+@keyframes armSwing{from{transform:rotate(-14deg)}to{transform:rotate(14deg)}}
+@keyframes bob{to{transform:translateY(-3px)}}
+.waving .armR{animation:wave .35s ease-in-out infinite alternate}
+@keyframes wave{from{transform:rotate(-150deg)}to{transform:rotate(-115deg)}}
+.waving .w-head{animation:tilt 1.2s ease-in-out infinite alternate;transform-origin:60px 70px}
+@keyframes tilt{from{transform:rotate(-4deg)}to{transform:rotate(4deg)}}
+.w-bubble{position:absolute;bottom:200px;left:40px;width:260px;background:#fff;border:3px solid var(--ink);border-radius:16px;
+  padding:10px 14px 10px;font-size:18px;box-shadow:3px 3px 0 var(--ink);pointer-events:auto;animation:pop .3s cubic-bezier(.3,1.6,.5,1)}
+.w-bubble::after{content:"";position:absolute;left:30px;bottom:-20px;border:10px solid transparent;border-top:14px solid var(--ink)}
+.w-bubble.left{left:auto;right:40px}
+.w-bubble.left::after{left:auto;right:30px}
+.w-x{position:absolute;right:4px;top:2px;border:none;background:none;cursor:pointer;font-size:14px;opacity:.5}
+.w-actions{display:flex;gap:6px;justify-content:flex-end;margin-top:6px}
+.w-text{padding-right:12px}
+
+/* recordatorios */
+.count{display:inline-block;min-width:22px;padding:0 6px;border-radius:11px;background:var(--red);color:#fff;font-size:14px;border:2px solid var(--ink)}
+.rem-list{list-style:none;padding:0;margin:0}
+.rem-list li{display:flex;align-items:center;gap:8px;padding:8px 6px;border-bottom:2px dashed #0002}
+.rem-list li.done .rt{text-decoration:line-through;color:#888}
+.rem-list .rt{flex:1}
+.rem-list .due{font-size:14px;padding:0 8px;border:2px solid var(--ink);border-radius:8px;background:#eee}
+.rem-list .due.late{background:#ffb3a8}.rem-list .due.today{background:var(--yellow)}
+.rem-list input[type=checkbox]{width:22px;height:22px}
