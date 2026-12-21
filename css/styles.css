@@ -517,3 +517,35 @@ input.nat{width:70px}
 .walker .w-svg:active .maestra{transform:scale(.95)}
 .w-bubble{bottom:205px}
 @media (max-width:760px){.w-bubble{bottom:138px}}
+
+/* ===== eximidos ===== */
+.ex-badge{display:inline-block;font-size:12px;line-height:1.4;padding:0 6px;border:2px solid var(--ink);border-radius:8px;background:#cbb6f5;font-family:var(--hand);vertical-align:middle}
+.grades td.ex-cell{background:repeating-linear-gradient(45deg,#efe8ff 0 6px,#e2d6ff 6px 12px)!important;font-weight:bold;color:#6a4fb0}
+.grades input.score.ex{background:#e2d6ff;color:#6a4fb0;font-weight:bold}
+.chk{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:2px solid var(--ink);border-radius:10px;background:#fff;cursor:pointer}
+.chk input{width:20px;height:20px}
+.modal-card > div > b{display:block;margin:6px 0 4px}
+
+/* ===== cuotas ===== */
+.fee-list{display:grid;gap:10px}
+.fee-card{background:#fff;border:3px solid var(--ink);border-radius:12px;padding:10px 12px;cursor:pointer;box-shadow:3px 3px 0 var(--ink);transition:transform .1s}
+.fee-card:hover{transform:translate(-1px,-1px)}
+.fee-card.active{background:#fff6c9}
+.fee-name{font-size:20px}
+.bar{height:14px;border:2px solid var(--ink);border-radius:8px;background:#f3f3f3;overflow:hidden;margin:6px 0}
+.bar span{display:block;height:100%;background:linear-gradient(90deg,#9fe08f,#58b04a)}
+.fee-sum{justify-content:space-around;text-align:center;margin:6px 0 12px}
+.fee-sum .big-num{font-size:30px}
+table.fees input.fee-paid{width:90px;text-align:center;border-width:2px}
+table.fees td.fee-state{text-align:left;white-space:normal;min-width:150px}
+tr.fee-ok td{background:#ecfbe6!important}
+tr.fee-kind td{background:#e8f4ff!important}
+tr.fee-part td{background:#fff7d6!important}
+@media (max-width:760px){
+  .tabs{grid-template-columns:repeat(7,1fr)}
+  .tab{font-size:11px}
+  .tab .ico{font-size:20px}
+  table.fees input.fee-paid{width:70px}
+  table.fees td.fee-state{min-width:110px;font-size:14px}
+  .fee-sum .big-num{font-size:24px}
+}

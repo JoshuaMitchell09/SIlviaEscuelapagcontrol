@@ -55,7 +55,8 @@ function newGroup(name = "Mi grupo") {
     log: [], // {id, date, bim, text}
     grade: null, // 1..6 (grado que da la maestra en este grupo)
     nat: { name: "Prueba nacional", weight: 30 }, // solo cuenta en 6° grado
-    natScores: {}, // natScores[studentId] = nota 0–100
+    natScores: {}, // natScores[studentId] = nota 0–100 o "E" (eximido)
+    fees: [], // cuotas: {id, name, amount, due, note, pays: {studentId: {paid, kind}}}
   };
 }
 
@@ -100,7 +101,8 @@ function migrate(d) {
   s.groups.forEach((g) => {
     g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
     g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
-    g.nat ||= { name: "Prueba nacional", weight: 30 }; g.natScores ||= {};
+    g.nat ||= { name: "Prueba nacional", weight: 30 }; g.natScores ||= {}; g.fees ||= [];
+    g.students.forEach((st) => { st.exempt ||= {}; });
     if (g.grade === undefined) g.grade = null;
   });
   if ((d.version || 1) < 2) { // curso 2027: 2 bimestres
@@ -170,12 +172,27 @@ const compByKey = (g, k) => g.components.find((c) => c.key === k);
 const compClass = (k) => (["cot", "ext", "exa", "asi", "pro"].includes(k) ? "c-" + k : "c-x");
 
 /* ---------------- cálculos ---------------- */
+/** "E", "EX" o "Eximido" = eximido */
+const isEx = (v) => typeof v === "string" && /^\s*e(x|ximid[oa])?\s*$/i.test(v);
+const money = (n) => "₡" + (Number(n) || 0).toLocaleString("es-CR", { maximumFractionDigits: 0 });
+const stById = (g, id) => g.students.find((s) => s.id === id);
+
+/** ¿Está eximido el estudiante de todo un rubro en un bimestre? (marcado, o todas sus actividades con E) */
+function compExempt(g, studentId, bim, compKey) {
+  const st = stById(g, studentId);
+  if (st?.exempt?.[`${bim}:${compKey}`]) return true;
+  const acts = g.activities.filter((a) => a.bim === bim && a.comp === compKey);
+  return acts.length > 0 && acts.every((a) => isEx(g.scores[a.id]?.[studentId]));
+}
+const natExempt = (g, studentId) => !!stById(g, studentId)?.exempt?.nat || isEx(g.natScores[studentId]);
 /** Porcentaje logrado (0–100) en un componente para un estudiante en un bimestre. null si no hay notas. */
 function compPercent(g, studentId, bim, compKey) {
   let got = 0, max = 0, any = false;
   for (const a of g.activities) {
     if (a.bim !== bim || a.comp !== compKey) continue;
-    const v = num(g.scores[a.id]?.[studentId]);
+    const raw = g.scores[a.id]?.[studentId];
+    if (isEx(raw)) continue; // actividad eximida: no cuenta
+    const v = num(raw);
     if (v === null) continue;
     any = true; got += v; max += Number(a.max) || 0;
   }
@@ -183,17 +200,22 @@ function compPercent(g, studentId, bim, compKey) {
   return (got / max) * 100;
 }
 
-/** Nota del bimestre: suma de los aportes (porcentaje × peso). */
+/** Nota del bimestre: suma de los aportes (porcentaje × peso).
+ *  Si el estudiante está eximido de un rubro, ese peso se reparte entre los demás rubros. */
 function bimGrade(g, studentId, bim) {
-  let total = 0, any = false;
+  let total = 0, any = false, exW = 0;
   const parts = {};
   for (const c of g.components) {
+    const w = Number(c.weight) || 0;
+    if (compExempt(g, studentId, bim, c.key)) { parts[c.key] = { percent: null, aporte: null, exempt: true }; exW += w; continue; }
     const p = compPercent(g, studentId, bim, c.key);
-    const aporte = p === null ? null : (p * (Number(c.weight) || 0)) / 100;
+    const aporte = p === null ? null : (p * w) / 100;
     parts[c.key] = { percent: p, aporte };
     if (aporte !== null) { any = true; total += aporte; }
   }
-  return { total: any ? total : null, parts };
+  const scale = exW > 0 && exW < 100 ? 100 / (100 - exW) : 1;
+  if (scale !== 1) for (const k in parts) if (parts[k].aporte !== null) parts[k].aporte *= scale;
+  return { total: any ? total * scale : null, parts, exW };
 }
 
 const isSixth = (g) => Number(g.grade) === 6;
@@ -203,6 +225,7 @@ const gradeLabel = (g) => (g.grade ? `${g.grade}° grado` : "grado sin elegir");
 function finalGrade(g, studentId) {
   const avg = yearGrade(g, studentId);
   if (!isSixth(g) || !(Number(g.nat.weight) > 0)) return { avg, prueba: null, final: avg, pending: false };
+  if (natExempt(g, studentId)) return { avg, prueba: null, final: avg, pending: false, natEx: true };
   const prueba = num(g.natScores[studentId]);
   if (avg === null) return { avg, prueba, final: null, pending: false };
   if (prueba === null) return { avg, prueba, final: null, pending: true };
@@ -213,7 +236,8 @@ function finalGrade(g, studentId) {
 function condition(fg) {
   if (fg.pending) return "⏳ Falta la prueba";
   if (fg.final === null) return "—";
-  return fg.final >= S.passMark ? "✅ Aprobado" : "📚 No aprueba aún";
+  const ok = fg.final >= S.passMark ? "✅ Aprobado" : "📚 No aprueba aún";
+  return fg.natEx ? `${ok} (eximido de la prueba)` : ok;
 }
 
 function yearGrade(g, studentId) {
@@ -360,6 +384,13 @@ function getReminders() {
         out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${bim}° bimestre de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
     }
   }
+  for (const g of S.groups) for (const f of g.fees) {
+    const tt = feeTotals(g, f);
+    if (!tt.debtors || !f.due) continue;
+    const go = { view: "fees", groupId: g.id };
+    if (f.due < t) out.push({ pri: 1, text: `💰 Ya venció “${f.name}” (${g.name}): ${tt.debtors > 1 ? `${tt.debtors} estudiantes deben` : "1 estudiante debe"} ${money(tt.owed)}.`, go });
+    else if (daysBetween(t, f.due) <= 3) out.push({ pri: 2, text: `💰 “${f.name}” vence el ${f.due}: faltan ${tt.debtors} por pagar.`, go });
+  }
   const hasData = S.groups.some((g) => g.students.length);
   if (hasData && (!S.lastBackup || daysBetween(S.lastBackup.slice(0, 10), t) >= 7))
     out.push({ pri: 2, text: "💾 Hace rato no hacés un respaldo. ¡Descargá el .txt o el Excel!", go: { view: "files" } });
@@ -374,6 +405,7 @@ window.goToReminder = (go) => {
   if (go.groupId) S.ui.groupId = go.groupId;
   if (go.bim !== undefined) S.ui.bim = go.bim;
   if (go.view) S.ui.view = go.view;
+  if (go.feeId) S.ui.feeId = go.feeId;
   save(); render(); window.scrollTo({ top: 0, behavior: "smooth" });
 };
 
@@ -434,7 +466,7 @@ function renderChrome() {
 function render() {
   renderChrome();
   const v = $("#view");
-  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders };
+  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders, fees: viewFees };
   v.innerHTML = (views[S.ui.view] || viewGrades)();
   afterRender();
 }
@@ -498,11 +530,14 @@ function viewGrades() {
   h2 += `</tr>`;
 
   const rows = students.map((s) => {
-    let r = `<tr data-sid="${s.id}"><td class="name">${esc(s.name)}</td>`;
+    const exList = Object.keys(s.exempt || {}).filter((k) => k.startsWith(bim + ":"));
+    let r = `<tr data-sid="${s.id}"><td class="name">${esc(s.name)}${exList.length ? ' <span class="ex-badge" title="Tiene eximiciones">EX</span>' : ""}</td>`;
     for (const c of comps) {
+      const flagged = s.exempt?.[`${bim}:${c.key}`];
       for (const a of actsBy[c.key]) {
         const v = g.scores[a.id]?.[s.id];
-        r += `<td><input class="score" inputmode="decimal" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}"></td>`;
+        r += flagged ? `<td class="ex-cell" title="Eximido de ${esc(c.name)}">EX</td>`
+          : `<td><input class="score ${isEx(v) ? "ex" : ""}" inputmode="text" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}"></td>`;
       }
       r += `<td></td><td class="calc" data-calc="${c.key}">—</td>`;
     }
@@ -523,7 +558,7 @@ function viewGrades() {
     </div>
     <div class="table-wrap"><table class="grades"><thead>${h1}${h2}</thead><tbody>${rows}</tbody></table></div>
     <div class="row no-print">
-      <span class="hint">Tip: usá <b>Enter</b> o las flechas ↑ ↓ para moverte entre estudiantes. Aprobado desde ${S.passMark}.</span>
+      <span class="hint">Tip: usá <b>Enter</b> o las flechas ↑ ↓ para moverte. Escribí <b>E</b> para eximir de una actividad, o usá 🎓 en Estudiantes para eximir de un rubro completo. Aprobado desde ${S.passMark}.</span>
       <span class="spacer"></span>
       <button class="btn white small" onclick="window.print()">🖨️ Imprimir</button>
       <button class="btn green small" data-act="export-xlsx">📗 Exportar Excel</button>
@@ -540,7 +575,7 @@ function refreshCalcs() {
       const cell = $(`[data-calc="${c.key}"]`, tr);
       if (!cell) continue;
       const p = res.parts[c.key];
-      cell.innerHTML = p.percent === null ? "—" : `${fmt(p.percent, 1)}%<br><span class="mx">${fmt(p.aporte)} / ${fmt(c.weight)}</span>`;
+      cell.innerHTML = p.exempt ? `<span class="ex-badge">Eximido</span>` : p.percent === null ? "—" : `${fmt(p.percent, 1)}%<br><span class="mx">${fmt(p.aporte)} pts</span>`;
     }
     $(`[data-calc="final"]`, tr).innerHTML = pill(res.total);
   });
@@ -565,7 +600,8 @@ function viewAnnual() {
     if (fg.final !== null) { conNota++; suma += fg.final; if (fg.final >= S.passMark) aprob++; }
     if (fg.pending) pend++;
     r += `<td>${fmt(fg.avg)}</td>`;
-    if (six) r += `<td><input class="score nat" inputmode="decimal" data-sid="${s.id}" data-max="100" value="${g.natScores[s.id] ?? ""}" placeholder="0–100"></td>`;
+    if (six && s.exempt?.nat) r += `<td class="ex-cell">EX</td>`;
+    else if (six) r += `<td><input class="score nat ${isEx(g.natScores[s.id]) ? "ex" : ""}" inputmode="text" data-sid="${s.id}" data-max="100" value="${g.natScores[s.id] ?? ""}" placeholder="0–100"></td>`;
     r += `<td class="final" data-fin="final">${pill(fg.final)}</td><td data-fin="cond">${condition(fg)}</td></tr>`;
     return r;
   }).join("");
@@ -619,6 +655,8 @@ function viewStudents() {
   const g = G();
   const list = [...g.students].sort(sortByName).map((s) => `
     <li><input value="${esc(s.name)}" data-act="rename-student" data-id="${s.id}">
+      ${Object.keys(s.exempt || {}).length ? '<span class="ex-badge">EX</span>' : ""}
+      <button class="x-btn" data-act="exempt-student" data-id="${s.id}" title="Eximir">🎓</button>
       <button class="x-btn" data-act="del-student" data-id="${s.id}" title="Quitar">🗑️</button></li>`).join("");
   return `
   <div class="strip two">
@@ -636,6 +674,11 @@ function viewStudents() {
         <button class="btn blue" data-act="bulk-students">Agregar todos</button>
       </div>
       <div class="panel box">
+        <h3>🎓 Eximidos</h3>
+        ${exemptSummary(g)}
+        <p class="hint">Tocá 🎓 junto a un estudiante para eximirlo de un rubro (por ejemplo Exámenes) en un bimestre${isSixth(g) ? " o de la prueba nacional" : ""}. Su peso se reparte entre los demás rubros.</p>
+      </div>
+      <div class="panel box">
         <h3>Grupo</h3>
         <div class="row"><label class="field" style="flex:1">Nombre del grupo<input id="groupName" value="${esc(g.name)}"></label>
           <label class="field">Grado<select data-act="set-grade">${gradeOptions(g.grade)}</select></label></div>
@@ -646,6 +689,154 @@ function viewStudents() {
       </div>
     </div>
   </div>`;
+}
+
+function exemptLabel(g, key) {
+  if (key === "nat") return g.nat.name;
+  const [b, k] = key.split(":");
+  return `${compByKey(g, k)?.name || k} (${b}° bim.)`;
+}
+function exemptSummary(g) {
+  const rows = [...g.students].sort(sortByName).filter((s) => Object.keys(s.exempt || {}).length);
+  if (!rows.length) return `<p class="hint">Nadie está eximido.</p>`;
+  return `<ul class="rem-list">${rows.map((s) => `<li><span class="rt"><b>${esc(s.name)}</b>: ${Object.keys(s.exempt).map((k) => exemptLabel(g, k)).join(", ")}
+    ${s.exemptNote ? `<br><span class="hint">${esc(s.exemptNote)}</span>` : ""}</span>
+    <button class="btn small white" data-act="exempt-student" data-id="${s.id}">Editar</button></li>`).join("")}</ul>`;
+}
+
+function exemptModal(s) {
+  const g = G();
+  const comps = g.components.filter((c) => Number(c.weight) > 0);
+  let boxes = "";
+  for (let b = 1; b <= S.bimestres; b++) {
+    boxes += `<div><b>${b}° bimestre</b><div class="row">${comps.map((c) => `<label class="chk"><input type="checkbox" data-k="${b}:${c.key}" ${s.exempt?.[`${b}:${c.key}`] ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}</div></div>`;
+  }
+  if (isSixth(g)) boxes += `<div><b>6° grado</b><div class="row"><label class="chk"><input type="checkbox" data-k="nat" ${s.exempt?.nat ? "checked" : ""}> ${esc(g.nat.name)}</label></div></div>`;
+  openModal(`<h2>🎓 Eximir a ${esc(s.name)}</h2>
+    <p class="hint">Marcá de qué está eximido. Ese rubro no cuenta y su porcentaje se reparte entre los demás.</p>
+    ${boxes}
+    <label class="field">Motivo (opcional)<input id="exNote" value="${esc(s.exemptNote || "")}" placeholder="ej. buen promedio, adecuación, dictamen médico…"></label>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`, (c) => {
+    $("#mOk", c).onclick = () => {
+      s.exempt = {};
+      $$("input[data-k]", c).forEach((i) => { if (i.checked) s.exempt[i.dataset.k] = true; });
+      s.exemptNote = $("#exNote").value.trim();
+      closeModal(); save(); render();
+      toast(Object.keys(s.exempt).length ? `${s.name}: eximiciones guardadas 🎓` : `${s.name} ya no está eximido`);
+    };
+  });
+}
+
+/* =====================================================================
+   VISTA: CUOTAS (materiales, hojas, fotocopias…)
+   ===================================================================== */
+function feeInfo(g, f, sid) {
+  const p = f.pays[sid] || {};
+  const paid = Number(p.paid) || 0, amount = Number(f.amount) || 0;
+  if (p.kind) return { state: "kind", owe: 0, paid, label: "📦 Trajo el material" };
+  if (paid >= amount && amount > 0) return { state: "ok", owe: 0, paid, label: "✅ Pagó" };
+  if (paid > 0) return { state: "part", owe: amount - paid, paid, label: `🟡 Abonó, debe ${money(amount - paid)}` };
+  return { state: "owe", owe: amount, paid, label: `🔴 Debe ${money(amount)}` };
+}
+function feeTotals(g, f) {
+  let collected = 0, owed = 0, done = 0, kind = 0, debtors = 0;
+  for (const s of g.students) {
+    const i = feeInfo(g, f, s.id);
+    collected += i.paid; owed += i.owe;
+    if (i.state === "ok") done++; if (i.state === "kind") { kind++; done++; }
+    if (i.owe > 0) debtors++;
+  }
+  return { collected, owed, done, kind, debtors, n: g.students.length };
+}
+
+function viewFees() {
+  const g = G();
+  const t = today();
+  if (!g.fees.find((f) => f.id === S.ui.feeId)) S.ui.feeId = g.fees[0]?.id || null;
+  const sel = g.fees.find((f) => f.id === S.ui.feeId);
+  const cards = g.fees.map((f) => {
+    const tt = feeTotals(g, f);
+    const pct = tt.n ? Math.round((tt.done / tt.n) * 100) : 0;
+    const late = f.due && f.due < t && tt.debtors;
+    return `<div class="fee-card ${f.id === S.ui.feeId ? "active" : ""}" data-act="pick-fee" data-id="${f.id}">
+      <div class="row"><b class="fee-name">${esc(f.name)}</b><span class="spacer"></span><span class="pill none">${money(f.amount)}</span></div>
+      <div class="bar"><span style="width:${pct}%"></span></div>
+      <div class="hint">${tt.done}/${tt.n} al día · recogido ${money(tt.collected)}${tt.kind ? ` · ${tt.kind} trajeron material` : ""}${f.due ? ` · <span class="${late ? "total-bad" : ""}">vence ${esc(f.due)}</span>` : ""}</div>
+    </div>`;
+  }).join("");
+
+  let detail = "";
+  if (sel) {
+    const tt = feeTotals(g, sel);
+    const rows = [...g.students].sort(sortByName).map((s) => {
+      const p = sel.pays[s.id] || {};
+      const i = feeInfo(g, sel, s.id);
+      return `<tr data-sid="${s.id}" class="fee-${i.state}"><td class="name">${esc(s.name)}</td>
+        <td><input class="fee-paid" inputmode="decimal" data-sid="${s.id}" value="${p.paid ?? ""}" placeholder="₡0" ${p.kind ? "disabled" : ""}></td>
+        <td><button class="btn small white" data-act="fee-full" data-sid="${s.id}" title="Pagó todo">✓</button></td>
+        <td><label class="chk"><input type="checkbox" data-act="fee-kind" data-sid="${s.id}" ${p.kind ? "checked" : ""}> 📦</label></td>
+        <td class="fee-state">${i.label}</td></tr>`;
+    }).join("");
+    detail = `<div class="panel box">
+      <div class="row"><h2>${esc(sel.name)}</h2><span class="spacer"></span>
+        <button class="x-btn" data-act="edit-fee" data-id="${sel.id}" title="Editar">✏️</button>
+        <button class="x-btn" data-act="del-fee" data-id="${sel.id}" title="Borrar">🗑️</button></div>
+      <p class="hint">${money(sel.amount)} por estudiante${sel.due ? ` · fecha límite ${esc(sel.due)}` : ""}${sel.note ? ` · ${esc(sel.note)}` : ""}</p>
+      <div class="row fee-sum">
+        <div><div class="big-num">${money(tt.collected)}</div>recogido</div>
+        <div><div class="big-num">${money(tt.owed)}</div>falta</div>
+        <div><div class="big-num">${tt.debtors}</div>deben</div>
+      </div>
+      ${g.students.length ? `<div class="table-wrap"><table class="grades fees"><thead><tr><th class="name">Estudiante</th><th>Pagó (₡)</th><th>Todo</th><th>Trajo<br>material</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table></div>`
+        : `<p class="hint">Primero agregá estudiantes al grupo.</p>`}
+    </div>`;
+  }
+
+  // quiénes deben (todas las cuotas)
+  const debt = [...g.students].sort(sortByName).map((s) => {
+    const items = g.fees.map((f) => ({ f, i: feeInfo(g, f, s.id) })).filter((x) => x.i.owe > 0);
+    return { s, items, total: items.reduce((a, x) => a + x.i.owe, 0) };
+  }).filter((x) => x.total > 0);
+
+  return `
+  <div class="strip two">
+    <div class="strip">
+      <div class="panel box">
+        <div class="hello"><div class="avatar mid pose-cook"></div>
+          <div><h2>💰 Cuotas y materiales</h2><div class="bubble">Para hojas, fotocopias, materiales… Anotá quién pagó, quién trajo el material y quién debe.</div></div></div>
+        <h3>Nueva cuota</h3>
+        <div class="row">
+          <input id="feeName" placeholder="ej. Hojas blancas" style="flex:2;min-width:150px">
+          <input id="feeAmount" inputmode="decimal" placeholder="Monto ₡" style="width:110px">
+          <input id="feeDue" type="date" title="Fecha límite">
+          <button class="btn" data-act="add-fee">Agregar</button>
+        </div>
+        <input id="feeNote" placeholder="Nota (opcional): ej. o traer un paquete de hojas" style="width:100%;margin-top:8px">
+      </div>
+      ${g.fees.length ? `<div class="fee-list">${cards}</div>` : ""}
+      <div class="panel box">
+        <h3>🔴 Quiénes deben</h3>
+        ${debt.length ? `<ul class="rem-list">${debt.map((d) => `<li><span class="rt"><b>${esc(d.s.name)}</b>: ${d.items.map((x) => `${esc(x.f.name)} (${money(x.i.owe)})`).join(", ")}</span><b>${money(d.total)}</b></li>`).join("")}</ul>`
+          : `<p class="hint">${g.fees.length ? "¡Nadie debe nada! 🎉" : "Todavía no hay cuotas."}</p>`}
+      </div>
+    </div>
+    ${detail || `<div class="panel box empty"><div class="avatar pose-cook"></div><p>Creá una cuota para empezar a anotar los pagos.</p></div>`}
+  </div>`;
+}
+
+function feeModal(f) {
+  openModal(`<h2>Editar cuota</h2>
+    <label class="field">Nombre<input id="mfName" value="${esc(f.name)}"></label>
+    <div class="row"><label class="field">Monto por estudiante (₡)<input id="mfAmount" inputmode="decimal" value="${f.amount}"></label>
+    <label class="field">Fecha límite<input id="mfDue" type="date" value="${f.due || ""}"></label></div>
+    <label class="field">Nota<input id="mfNote" value="${esc(f.note || "")}"></label>
+    <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`, (c) => {
+    $("#mOk", c).onclick = () => {
+      f.name = $("#mfName").value.trim() || f.name; f.amount = num($("#mfAmount").value) ?? f.amount;
+      f.due = $("#mfDue").value; f.note = $("#mfNote").value.trim();
+      closeModal(); save(); render(); toast("Cuota actualizada");
+    };
+  });
 }
 
 /* =====================================================================
@@ -849,6 +1040,24 @@ function onViewClick(e) {
     },
     "del-rem"() { S.reminders = S.reminders.filter((r) => r.id !== el.dataset.id); save(); render(); },
     "go-auto"() { const r = getReminders().filter((r) => r.go.view !== "reminders")[+el.dataset.i]; if (r) window.goToReminder(r.go); },
+    "exempt-student"() { exemptModal(g.students.find((x) => x.id === el.dataset.id)); },
+    "add-fee"() {
+      const name = $("#feeName").value.trim(); const amount = num($("#feeAmount").value);
+      if (!name) return toast("Ponele nombre a la cuota", "oops");
+      const f = { id: uid(), name, amount: amount ?? 0, due: $("#feeDue").value, note: $("#feeNote").value.trim(), pays: {} };
+      g.fees.push(f); S.ui.feeId = f.id; save(); render(); toast("Cuota creada 💰");
+    },
+    "pick-fee"() { S.ui.feeId = el.dataset.id; save(); render(); },
+    "edit-fee"() { feeModal(g.fees.find((f) => f.id === el.dataset.id)); },
+    "del-fee"() {
+      const f = g.fees.find((x) => x.id === el.dataset.id);
+      confirmModal(`¿Borrar la cuota “${f.name}” con todos sus pagos?`, () => { g.fees = g.fees.filter((x) => x.id !== f.id); save(); render(); });
+    },
+    "fee-full"() {
+      const f = g.fees.find((x) => x.id === S.ui.feeId); if (!f) return;
+      f.pays[el.dataset.sid] = { ...(f.pays[el.dataset.sid] || {}), paid: Number(f.amount) || 0, kind: false };
+      save(); render(); toast("¡Pagado! ✅");
+    },
     "export-xlsx"() { exportXlsx(); },
     "export-csv"() { exportCsv(); },
     "export-doc"() { exportDoc([G()]); },
@@ -871,10 +1080,23 @@ function onViewClick(e) {
 
 function onViewInput(e) {
   const el = e.target;
+  if (el.classList.contains("fee-paid")) {
+    const g = G(), f = g.fees.find((x) => x.id === S.ui.feeId); if (!f) return;
+    const v = num(el.value);
+    if (el.value.trim() === "") { if (f.pays[el.dataset.sid]) delete f.pays[el.dataset.sid].paid; }
+    else if (v !== null) f.pays[el.dataset.sid] = { ...(f.pays[el.dataset.sid] || {}), paid: v };
+    save();
+    const tr = el.closest("tr"), i = feeInfo(g, f, el.dataset.sid);
+    tr.className = "fee-" + i.state; $(".fee-state", tr).textContent = i.label;
+    updateRemCount();
+    return;
+  }
   if (el.classList.contains("nat")) {
     const g = G(), v = num(el.value);
     el.classList.toggle("bad", el.value !== "" && (v === null || v < 0 || v > 100));
-    if (el.value.trim() === "") delete g.natScores[el.dataset.sid]; else if (v !== null) g.natScores[el.dataset.sid] = v;
+    el.classList.toggle("ex", isEx(el.value));
+    if (isEx(el.value)) { el.classList.remove("bad"); g.natScores[el.dataset.sid] = "E"; }
+    else if (el.value.trim() === "") delete g.natScores[el.dataset.sid]; else if (v !== null) g.natScores[el.dataset.sid] = v;
     save();
     const tr = el.closest("tr"), fg = finalGrade(g, el.dataset.sid);
     $('[data-fin="final"]', tr).innerHTML = pill(fg.final);
@@ -888,7 +1110,9 @@ function onViewInput(e) {
     const max = Number(el.dataset.max);
     el.classList.toggle("bad", el.value !== "" && (v === null || v < 0 || v > max));
     g.scores[el.dataset.aid] ||= {};
-    if (el.value.trim() === "") delete g.scores[el.dataset.aid][el.dataset.sid];
+    el.classList.toggle("ex", isEx(el.value));
+    if (isEx(el.value)) { el.classList.remove("bad"); g.scores[el.dataset.aid][el.dataset.sid] = "E"; }
+    else if (el.value.trim() === "") delete g.scores[el.dataset.aid][el.dataset.sid];
     else if (v !== null) g.scores[el.dataset.aid][el.dataset.sid] = v;
     save(); refreshCalcs(); updateRemCount();
   }
@@ -905,6 +1129,11 @@ function onViewInput(e) {
 
 function onViewChange(e) {
   const el = e.target, act = el.dataset.act, g = G();
+  if (act === "fee-kind") {
+    const f = g.fees.find((x) => x.id === S.ui.feeId);
+    if (f) { f.pays[el.dataset.sid] = { ...(f.pays[el.dataset.sid] || {}), kind: el.checked }; save(); render(); if (el.checked) toast("Trajo el material 📦"); }
+    return;
+  }
   if (act === "toggle-rem") {
     const r = S.reminders.find((x) => x.id === el.dataset.id); if (r) { r.done = el.checked; save(); render(); if (r.done) toast("¡Listo! ✅"); }
   } else if (act === "rename-student") {
@@ -1023,7 +1252,7 @@ function bimSheetRows(g, bim) {
     const res = bimGrade(g, s.id, bim);
     return [
       s.name,
-      ...acts.map((a) => g.scores[a.id]?.[s.id] ?? ""),
+      ...acts.map((a) => (s.exempt?.[`${bim}:${a.comp}`] ? "EX" : g.scores[a.id]?.[s.id] ?? "")),
       ...comps.map((c) => (res.parts[c.key].aporte === null ? "" : round(res.parts[c.key].aporte))),
       res.total === null ? "" : round(res.total),
     ];
@@ -1052,13 +1281,26 @@ function exportXlsx() {
     const rows = [...g.students].sort(sortByName).map((s) => {
       const fg = finalGrade(g, s.id);
       return [s.name, ...Array.from({ length: S.bimestres }, (_, i) => cell(bimGrade(g, s.id, i + 1).total)), cell(fg.avg),
-        ...(six ? [g.natScores[s.id] ?? ""] : []), cell(fg.final), condition(fg).replace(/^\S+\s/, "")];
+        ...(six ? [natExempt(g, s.id) ? "E" : g.natScores[s.id] ?? ""] : []), cell(fg.final), condition(fg).replace(/^\S+\s/, "")];
     });
     const ws = XLSX.utils.aoa_to_sheet([head, ...rows]);
     ws["!cols"] = [{ wch: 30 }, ...head.slice(1).map(() => ({ wch: 14 }))];
     const an = uniqueSheet(wb, `Anual - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31));
     XLSX.utils.book_append_sheet(wb, ws, an);
     meta.push([an, 0, g.id, "", 0]);
+    // cuotas
+    if (g.fees.length) {
+      const fh = ["Estudiante", ...g.fees.map((f) => `${f.name} (₡${f.amount})`), "Debe en total"];
+      const fr = [...g.students].sort(sortByName).map((s) => [s.name,
+        ...g.fees.map((f) => { const p = f.pays[s.id] || {}; return p.kind ? "Trajo material" : p.paid ?? ""; }),
+        g.fees.reduce((a, f) => a + feeInfo(g, f, s.id).owe, 0)]);
+      const fws = XLSX.utils.aoa_to_sheet([fh, ...fr]);
+      fws["!cols"] = [{ wch: 30 }, ...fh.slice(1).map((h) => ({ wch: Math.max(14, h.length) }))];
+      const cn = uniqueSheet(wb, `Cuotas - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31));
+      XLSX.utils.book_append_sheet(wb, fws, cn);
+      g.fees.forEach((f, i) => meta.push([cn, i + 1, g.id, f.id, -1]));
+      meta.push([cn, 0, g.id, "", -1]);
+    }
   }
   const metaWs = XLSX.utils.aoa_to_sheet(meta);
   XLSX.utils.book_append_sheet(wb, metaWs, "_no_tocar");
@@ -1101,6 +1343,27 @@ function importSpreadsheet(file) {
       let changed = 0, newSt = 0, newAct = 0, sheetsUsed = 0;
       for (const name of wb.SheetNames) {
         if (name === "_no_tocar") continue;
+        if (/^Cuotas/i.test(name)) {
+          const g = S.groups.find((x) => x.id === meta[name]?.groupId) || S.groups.find((x) => normName(`Cuotas - ${x.name}`.slice(0, 31)) === normName(name));
+          if (!g) continue;
+          sheetsUsed++;
+          const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
+          const head = (aoa[0] || []).map(String);
+          head.forEach((h, ci) => {
+            if (ci === 0 || /^Debe/i.test(h) || !h.trim()) return;
+            let f = g.fees.find((x) => x.id === meta[name]?.cols[ci]) || g.fees.find((x) => normName(`${x.name} (₡${x.amount})`) === normName(h));
+            if (!f) { const m = h.match(/^(.+?)\s*\(₡?\s*([\d.,]+)\)\s*$/); f = { id: uid(), name: m ? m[1] : h, amount: m ? num(m[2]) : 0, due: "", note: "", pays: {} }; g.fees.push(f); }
+            for (const row of aoa.slice(1)) {
+              const st = g.students.find((s) => normName(s.name) === normName(row[0])); if (!st) continue;
+              const raw = row[ci], prev = JSON.stringify(f.pays[st.id] || {});
+              if (/trajo|material/i.test(String(raw))) f.pays[st.id] = { kind: true };
+              else if (raw === "") delete f.pays[st.id];
+              else if (num(raw) !== null) f.pays[st.id] = { paid: num(raw) };
+              if (JSON.stringify(f.pays[st.id] || {}) !== prev) changed++;
+            }
+          });
+          continue;
+        }
         if (/^Anual/i.test(name)) {
           const g = S.groups.find((x) => x.id === meta[name]?.groupId) || S.groups.find((x) => normName(`Anual - ${x.name}`.slice(0, 31)) === normName(name));
           if (!g || !isSixth(g)) continue;
@@ -1112,7 +1375,8 @@ function importSpreadsheet(file) {
             const st = g.students.find((s) => normName(s.name) === normName(row[0]));
             if (!st) continue;
             const v = num(row[ci]), prev = g.natScores[st.id];
-            if (row[ci] === "" && prev !== undefined) { delete g.natScores[st.id]; changed++; }
+            if (isEx(row[ci])) { if (!st.exempt?.nat && prev !== "E") { g.natScores[st.id] = "E"; changed++; } }
+            else if (row[ci] === "" && prev !== undefined) { delete g.natScores[st.id]; changed++; }
             else if (v !== null && v !== prev) { g.natScores[st.id] = v; changed++; }
           }
           continue;
@@ -1162,7 +1426,8 @@ function importSpreadsheet(file) {
             const v = num(raw);
             g.scores[act.id] ||= {};
             const prev = g.scores[act.id][st.id];
-            if (raw === "" || raw === null) { if (prev !== undefined) { delete g.scores[act.id][st.id]; changed++; } }
+            if (isEx(raw)) { if (!st.exempt?.[`${bim}:${act.comp}`] && prev !== "E") { g.scores[act.id][st.id] = "E"; changed++; } }
+            else if (raw === "" || raw === null) { if (prev !== undefined) { delete g.scores[act.id][st.id]; changed++; } }
             else if (v !== null && v !== prev) { g.scores[act.id][st.id] = v; changed++; }
           }
         }
@@ -1201,6 +1466,15 @@ function exportDoc(groups) {
         <td>${fmt(fg.avg)}</td>${six ? `<td>${fmt(fg.prueba)}</td>` : ""}<td><b>${fmt(fg.final)}</b></td><td>${condition(fg).replace(/^\S+\s/, "")}</td></tr>`;
     });
     body += `</table>`;
+    const exs = g.students.filter((st) => Object.keys(st.exempt || {}).length);
+    if (exs.length) body += `<h3>Eximidos</h3><ul>${exs.map((st) => `<li><b>${esc(st.name)}</b>: ${Object.keys(st.exempt).map((k) => esc(exemptLabel(g, k))).join(", ")}${st.exemptNote ? ` — ${esc(st.exemptNote)}` : ""}</li>`).join("")}</ul>`;
+    if (g.fees.length) {
+      body += `<h3>Cuotas y materiales</h3><table><tr><th>Estudiante</th>${g.fees.map((f) => `<th>${esc(f.name)} (${money(f.amount)})</th>`).join("")}<th>Debe</th></tr>`;
+      [...g.students].sort(sortByName).forEach((st) => {
+        body += `<tr><td class="n">${esc(st.name)}</td>${g.fees.map((f) => `<td>${feeInfo(g, f, st.id).label.replace(/^\S+\s/, "")}</td>`).join("")}<td><b>${money(g.fees.reduce((a, f) => a + feeInfo(g, f, st.id).owe, 0))}</b></td></tr>`;
+      });
+      body += `</table>`;
+    }
     if (g.log.length) {
       body += `<h3>Bitácora</h3>` + [...g.log].sort((a, b) => a.date.localeCompare(b.date))
         .map((e) => `<div class="log"><b>${esc(e.date)}</b> (${e.bim}° bim.) — ${esc(e.text).replace(/\n/g, "<br>")}</div>`).join("");

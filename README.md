@@ -15,3 +15,5 @@ Abrí `index.html` en Chrome o Edge (doble clic). No necesita internet, ni insta
   - Informe en Word (`.doc`).
 
 Los datos se guardan automáticamente en el navegador.
+- **Eximidos**: en una actividad se escribe `E`, o con 🎓 en Estudiantes se exime a un estudiante de un rubro completo en un bimestre (o de la prueba de 6°). El peso de ese rubro se reparte entre los demás.
+- **Cuotas**: para hojas, fotocopias o materiales. Se anota cuánto pagó cada estudiante o si trajo el material, y se ve quién debe y cuánto falta.
