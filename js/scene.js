@@ -97,59 +97,14 @@ function buildScene() {
   </svg>`;
 }
 
-/* ---------------- Silvia caminante ---------------- */
-const SILVIA_SVG = `
-<svg class="w-svg" viewBox="0 0 120 210" aria-hidden="true">
-  <ellipse cx="60" cy="204" rx="30" ry="5" fill="#00000026"/>
-  <g class="w-body">
-    <!-- piernas -->
-    <g class="legL"><rect x="49" y="150" width="8" height="44" rx="3" fill="#f3cdb0" stroke="#2b2b2b" stroke-width="2"/>
-      <ellipse cx="51" cy="196" rx="10" ry="5" fill="#6b4a32" stroke="#2b2b2b" stroke-width="2"/></g>
-    <g class="legR"><rect x="63" y="150" width="8" height="44" rx="3" fill="#f3cdb0" stroke="#2b2b2b" stroke-width="2"/>
-      <ellipse cx="69" cy="196" rx="10" ry="5" fill="#6b4a32" stroke="#2b2b2b" stroke-width="2"/></g>
-    <!-- falda -->
-    <path d="M40 116 L80 116 L90 160 L30 160 Z" fill="#8f8277" stroke="#2b2b2b" stroke-width="2.5" stroke-linejoin="round"/>
-    <!-- brazo de atrás con el libro -->
-    <g class="armL">
-      <path d="M40 84 Q30 100 36 118" stroke="#a98bd8" stroke-width="11" fill="none" stroke-linecap="round"/>
-      <path d="M40 84 Q30 100 36 118" stroke="#2b2b2b" stroke-width="13" fill="none" stroke-linecap="round" opacity=".0"/>
-      <rect x="28" y="104" width="20" height="26" rx="2" fill="#b97a45" stroke="#2b2b2b" stroke-width="2" transform="rotate(-8 38 117)"/>
-      <rect x="31" y="108" width="12" height="6" fill="#f3e0c4" transform="rotate(-8 38 117)"/>
-      <circle cx="40" cy="120" r="5" fill="#f3cdb0" stroke="#2b2b2b" stroke-width="1.8"/>
-    </g>
-    <!-- torso: suéter morado + blusa floreada -->
-    <path d="M40 80 Q60 72 80 80 L84 122 L36 122 Z" fill="#a98bd8" stroke="#2b2b2b" stroke-width="2.5" stroke-linejoin="round"/>
-    <path d="M52 79 L68 79 L66 122 L54 122 Z" fill="#fff6ef" stroke="#2b2b2b" stroke-width="1.8"/>
-    <g fill="#ff9aa8"><circle cx="57" cy="88" r="2"/><circle cx="63" cy="97" r="2"/><circle cx="57" cy="107" r="2"/><circle cx="62" cy="116" r="2"/></g>
-    <g fill="#8cc47a"><circle cx="61" cy="86" r="1.4"/><circle cx="58" cy="99" r="1.4"/><circle cx="63" cy="109" r="1.4"/></g>
-    <!-- brazo que saluda -->
-    <g class="armR">
-      <path d="M80 84 Q90 100 86 118" stroke="#2b2b2b" stroke-width="13" fill="none" stroke-linecap="round"/>
-      <path d="M80 84 Q90 100 86 118" stroke="#a98bd8" stroke-width="9" fill="none" stroke-linecap="round"/>
-      <circle cx="86" cy="122" r="5.5" fill="#f3cdb0" stroke="#2b2b2b" stroke-width="1.8"/>
-    </g>
-    <!-- cabeza -->
-    <rect x="55" y="70" width="10" height="10" fill="#f3cdb0"/>
-    <g class="w-head">
-      <ellipse cx="30" cy="62" rx="7" ry="13" fill="#b98a55" stroke="#2b2b2b" stroke-width="2" transform="rotate(20 30 62)"/>
-      <ellipse cx="90" cy="62" rx="7" ry="13" fill="#b98a55" stroke="#2b2b2b" stroke-width="2" transform="rotate(-20 90 62)"/>
-      <circle cx="60" cy="50" r="25" fill="#f6d3b8" stroke="#2b2b2b" stroke-width="2.5"/>
-      <path d="M35 50 Q34 22 60 23 Q86 22 85 50 Q80 34 62 33 Q50 34 44 40 Q40 44 35 50 Z" fill="#b98a55" stroke="#2b2b2b" stroke-width="2"/>
-      <path d="M48 31 q8 -4 16 -1" stroke="#d9b17f" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <circle cx="35" cy="56" r="2" fill="#ffd84d" stroke="#2b2b2b" stroke-width="1"/>
-      <circle cx="85" cy="56" r="2" fill="#ffd84d" stroke="#2b2b2b" stroke-width="1"/>
-      <!-- lentes morados -->
-      <g fill="#ffffff55" stroke="#7f53c4" stroke-width="3">
-        <rect x="41" y="43" width="16" height="12" rx="5"/><rect x="63" y="43" width="16" height="12" rx="5"/>
-        <path d="M57 48 h6" fill="none"/>
-      </g>
-      <path d="M45 50 q4 -4 8 0 M67 50 q4 -4 8 0" stroke="#2b2b2b" stroke-width="2" fill="none" stroke-linecap="round"/>
-      <circle cx="44" cy="61" r="4" fill="#ff9aa8" opacity=".7"/><circle cx="76" cy="61" r="4" fill="#ff9aa8" opacity=".7"/>
-      <path class="mouth" d="M51 62 Q60 73 69 62 Z" fill="#8a3434" stroke="#2b2b2b" stroke-width="1.8" stroke-linejoin="round"/>
-      <path d="M55 66 q5 3 10 0" stroke="#ff9aa8" stroke-width="2" fill="none"/>
-    </g>
-  </g>
-</svg>`;
+/* ---------------- Silvia caminante (su caricatura recortada en dos capas) ---------------- */
+const MAESTRA_HTML = `<div class="w-svg" role="button" title="Tocame y te digo qué falta">
+  <div class="maestra">
+    <img class="cuerpo" src="assets/maestra-cuerpo.png" alt="Maestra Silvia" draggable="false">
+    <img class="brazo" src="assets/maestra-brazo.png" alt="" draggable="false">
+    <span class="saludo-lineas"><i></i><i></i><i></i></span>
+  </div>
+</div>`;
 
 const Walker = (() => {
   let el, svg, bubble, textEl, goBtn;
@@ -164,7 +119,7 @@ const Walker = (() => {
     el.id = "walker";
     el.className = "walker hidden";
     el.innerHTML = `<div class="w-bubble hidden"><button class="w-x" title="Cerrar">✕</button><div class="w-text"></div>
-      <div class="w-actions"><button class="btn small w-go hidden">Ir ➜</button><button class="btn small white w-next">Otro</button></div></div>${SILVIA_SVG}`;
+      <div class="w-actions"><button class="btn small w-go hidden">Ir ➜</button><button class="btn small white w-next">Otro</button></div></div>${MAESTRA_HTML}`;
     document.body.appendChild(el);
     svg = el.querySelector(".w-svg");
     bubble = el.querySelector(".w-bubble");

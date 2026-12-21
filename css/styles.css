@@ -506,3 +506,14 @@ input.nat{width:70px}
 }
 .intro-title h1 .word{display:inline-block;white-space:nowrap;opacity:1;transform:none;animation:none}
 .intro-title h1 .word span{display:inline-block}
+
+/* ===== Silvia caminante con su caricatura ===== */
+.walker .w-svg{position:relative}
+.walker .maestra .saludo-lineas{opacity:0}
+.walker.walking .maestra{animation:hop .3s ease-in-out infinite alternate}
+.walker.waving .maestra{animation:sway 1.6s ease-in-out infinite alternate}
+.walker.waving .brazo{animation:waveArm .42s ease-in-out infinite alternate}
+.walker.waving .saludo-lineas{animation:lines .84s steps(2) infinite}
+.walker .w-svg:active .maestra{transform:scale(.95)}
+.w-bubble{bottom:205px}
+@media (max-width:760px){.w-bubble{bottom:138px}}
