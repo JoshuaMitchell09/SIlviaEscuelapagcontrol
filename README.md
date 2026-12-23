@@ -20,3 +20,4 @@ Los datos se guardan automáticamente en el navegador.
 - **Ayuda** (botón ❓): asistente con un manual incorporado para resolver dudas de cómo usar la página. No usa internet ni IA; también responde quién debe cuotas, qué falta y quién va bajo.
 - **Movimiento tranquilo**: el fondo está quieto y Silvia se queda en la esquina; si el aparato tiene activado "reducir movimiento", no se anima nada.
 - **Eximirse de la última prueba (art. 49)**: la página revisa quién tiene 90 o más en el 1° bimestre y en cada rubro del 2° bimestre, y permite marcarlos como eximidos de la última prueba. La nota mínima de conducta se revisa aparte.
+- **Lineamientos del MEP**: los valores oficiales están en `data/reglas-mep.json`. Al abrir, la página lo lee; si cambió, avisa con las novedades y la maestra elige qué aplicar a sus grupos.

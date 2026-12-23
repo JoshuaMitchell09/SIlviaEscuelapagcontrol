@@ -8,7 +8,7 @@
 const STORE_KEY = "silvia-bitacora-v1";
 
 // Primaria (I y II ciclos), asignaturas básicas, según el Reglamento de Evaluación 45509-MEP (2026)
-const COMP_PRESETS = [
+let COMP_PRESETS = [
   { key: "cot", name: "Trabajo cotidiano", weight: 50 },
   { key: "ext", name: "Tareas", weight: 10 },
   { key: "exa", name: "Pruebas", weight: 35 },
@@ -58,17 +58,30 @@ function newGroup(name = "Mi grupo") {
     scores: {}, // scores[activityId][studentId] = número
     log: [], // {id, date, bim, text}
     grade: null, // 1..6 (grado que da la maestra en este grupo)
-    nat: { name: "Prueba nacional", weight: 40 }, // solo cuenta en 6° grado (40% según el MEP)
+    nat: { name: RULES.pruebaNacional6?.name || "Prueba nacional", weight: RULES.pruebaNacional6?.peso ?? 40 }, // solo cuenta en 6° grado
     natScores: {}, // natScores[studentId] = nota 0–100 o "E" (eximido)
     fees: [], // cuotas: {id, name, amount, due, note, pays: {studentId: {paid, kind}}}
   };
 }
 
 // Calendario MEP 2027: I periodo 1 mar – 2 jul, vacaciones 5–16 jul, II periodo 19 jul – 30 nov
-const DEFAULT_PERIODS = [
+let DEFAULT_PERIODS = [
   { start: "2027-03-01", end: "2027-07-02" },
   { start: "2027-07-19", end: "2027-11-30" },
 ];
+
+/* ---------------- lineamientos del MEP ----------------
+   Los valores oficiales viven en data/reglas-mep.json. Al abrir, la página lo lee; si cambió,
+   le muestra a la maestra qué cambió y ella decide qué aplicar a sus grupos. */
+const BUILTIN_RULES = {
+  version: "2026-12-23", ultimaRevision: "2026-12-23", cursoLectivo: 2027,
+  reglamento: "Reglamento de Evaluación de los Aprendizajes y de la Conducta, Decreto Ejecutivo 45509-MEP",
+  periodos: DEFAULT_PERIODS, componentesPrimaria: COMP_PRESETS,
+  pruebaNacional6: { name: "Prueba nacional", peso: 40 }, eximir: { nota: 90, articulo: "Artículo 49" },
+  notaMinima: null, pendienteConfirmar: [], novedades: [], fuentes: [],
+};
+let RULES = BUILTIN_RULES;
+const mepSig = (r) => ({ comp: presetSig(r.componentesPrimaria), per: JSON.stringify(r.periodos), p6: r.pruebaNacional6?.peso, ex: r.eximir?.nota, min: r.notaMinima ?? null });
 
 function defaultState() {
   const g = newGroup("Grupo 1");
@@ -80,6 +93,8 @@ function defaultState() {
     periods: DEFAULT_PERIODS.map((p) => ({ ...p })),
     passMark: 70,
     exemptMark: 90, // nota para eximirse de la última prueba (art. 49, 45509-MEP)
+    mepSeen: BUILTIN_RULES.version, // versión de lineamientos que la maestra ya revisó
+    mepSeenSig: mepSig(BUILTIN_RULES),
     groups: [g],
     reminders: [], // {id, text, date, done}
     lastBackup: null,
@@ -125,6 +140,7 @@ function migrate(d) {
     });
   }
   if (s.exemptMark === undefined) s.exemptMark = 90;
+  if (!s.mepSeen) { s.mepSeen = BUILTIN_RULES.version; s.mepSeenSig = mepSig(BUILTIN_RULES); }
   if (!Array.isArray(s.periods)) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
   fitPeriods(s);
   if (s.ui.bim > s.bimestres) s.ui.bim = 1;
@@ -318,7 +334,7 @@ function initIntro() {
   const enter = (fast) => {
     if (!fast) Sounds.play("pop");
     intro.classList.add("zoom-out");
-    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); document.body.classList.add("in-app"); Walker.start(); }, fast ? 0 : 900);
+    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); document.body.classList.add("in-app"); Walker.start(); if (rulesPending) setTimeout(() => checkRulesUpdate(), 600); }, fast ? 0 : 900);
   };
   $("#btnOpen").onclick = open;
   wrap.onclick = open;
@@ -401,6 +417,7 @@ function getReminders() {
         out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${bim}° bimestre de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
     }
   }
+  if (RULES.version !== S.mepSeen) out.push({ pri: 0, text: "📢 Hay lineamientos nuevos del MEP. Revisalos en Porcentajes.", go: { view: "setup" } });
   for (const g of S.groups) {
     if (!compByKey(g, "exa") || !g.students.length) continue;
     const r = art49(g);
@@ -913,6 +930,95 @@ function feeModal(f) {
   });
 }
 
+async function loadRules(manual = false) {
+  try {
+    const res = await fetch("data/reglas-mep.json", { cache: "no-cache" });
+    if (!res.ok) throw new Error(res.status);
+    const r = await res.json();
+    if (!Array.isArray(r.componentesPrimaria) || !Array.isArray(r.periodos)) throw new Error("formato");
+    RULES = { ...BUILTIN_RULES, ...r };
+    COMP_PRESETS = RULES.componentesPrimaria.map((c) => ({ ...c }));
+    if (Number(RULES.cursoLectivo) === Number(S.year)) DEFAULT_PERIODS = RULES.periodos.map((p) => ({ ...p }));
+  } catch (e) {
+    if (manual) toast("No se pudo revisar ahora (¿sin internet?)", "oops");
+    return;
+  }
+  if (document.body.classList.contains("in-app")) checkRulesUpdate(manual);
+  else rulesPending = true;
+  if (S.ui.view === "setup" && document.body.classList.contains("in-app")) render();
+}
+let rulesPending = false;
+
+/** Qué cambió en los lineamientos desde la última versión que la maestra revisó. */
+function rulesChanges() {
+  const was = S.mepSeenSig || {}, now = mepSig(RULES), items = [];
+  if (was.comp !== now.comp) {
+    for (const g of S.groups) {
+      if (presetSig(g.components) === now.comp) continue;
+      items.push({ id: "comp-" + g.id, safe: !g.activities.length,
+        label: `Porcentajes de ${g.name}: ${COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ")}`,
+        warn: g.activities.length ? "Este grupo ya tiene notas: se recalcularán, y las actividades de rubros que ya no existan se borran." : "",
+        apply() {
+          const keep = new Set(COMP_PRESETS.map((c) => c.key));
+          g.activities.filter((a) => !keep.has(a.comp)).forEach((a) => delete g.scores[a.id]);
+          g.activities = g.activities.filter((a) => keep.has(a.comp));
+          g.components = COMP_PRESETS.map((c) => ({ ...c }));
+        } });
+    }
+  }
+  if (was.per !== now.per && Number(RULES.cursoLectivo) === Number(S.year) && JSON.stringify(S.periods) !== now.per) {
+    items.push({ id: "per", safe: true, label: `Fechas de los periodos: ${RULES.periodos.map((p, i) => `${i + 1}°: ${p.start} a ${p.end}`).join("; ")}`,
+      apply() { S.periods = RULES.periodos.map((p) => ({ ...p })); S.bimestres = S.periods.length; if (S.ui.bim > S.bimestres) S.ui.bim = 1; } });
+  }
+  if (was.p6 !== now.p6 && now.p6 != null) {
+    S.groups.filter((g) => isSixth(g) && Number(g.nat.weight) !== Number(now.p6)).forEach((g) => items.push({ id: "p6-" + g.id, safe: true,
+      label: `Prueba nacional de 6° en ${g.name}: ${now.p6}% de la nota final`, apply() { g.nat.weight = Number(now.p6); } }));
+  }
+  if (was.ex !== now.ex && now.ex != null && Number(S.exemptMark) !== Number(now.ex)) {
+    items.push({ id: "ex", safe: true, label: `Nota para eximirse de la última prueba: ${now.ex}`, apply() { S.exemptMark = Number(now.ex); } });
+  }
+  if (was.min !== now.min && now.min != null && Number(S.passMark) !== Number(now.min)) {
+    items.push({ id: "min", safe: true, label: `Nota mínima para aprobar: ${now.min}`, apply() { S.passMark = Number(now.min); } });
+  }
+  return items;
+}
+
+function markRulesSeen() { S.mepSeen = RULES.version; S.mepSeenSig = mepSig(RULES); save(); }
+
+function checkRulesUpdate(manual = false) {
+  rulesPending = false;
+  if (RULES.version === S.mepSeen) { if (manual) toast("Los lineamientos del MEP están al día ✓"); return; }
+  const items = rulesChanges();
+  const news = (RULES.novedades || []).filter((n) => !S.mepSeen || n.fecha > S.mepSeen);
+  if (!items.length && !news.length) { markRulesSeen(); if (manual) toast("Los lineamientos del MEP están al día ✓"); return; }
+  openModal(`<h2>📢 Lineamientos del MEP actualizados</h2>
+    <p class="hint">Revisión del ${esc(RULES.ultimaRevision || RULES.version)} · ${esc(RULES.reglamento || "")}</p>
+    ${news.length ? `<ul class="rem-list">${news.map((n) => `<li><span class="rt">${esc(n.texto)}</span></li>`).join("")}</ul>` : ""}
+    ${items.length ? `<h3>¿Qué querés aplicar?</h3>${items.map((it) => `<label class="chk upd"><input type="checkbox" data-upd="${it.id}" ${it.safe ? "checked" : ""}> <span>${esc(it.label)}${it.warn ? `<br><span class="total-bad">⚠️ ${esc(it.warn)}</span>` : ""}</span></label>`).join("")}` : ""}
+    <div class="row"><span class="spacer"></span><button class="btn white" id="mLater">Ahora no</button><button class="btn" id="mOk">${items.length ? "Aplicar lo marcado" : "Entendido"}</button></div>`, (c) => {
+    $("#mLater", c).onclick = () => { closeModal(); toast("Te lo recuerdo en Recordatorios", "pop"); };
+    $("#mOk", c).onclick = () => {
+      const chosen = new Set($$("input[data-upd]:checked", c).map((i) => i.dataset.upd));
+      items.filter((it) => chosen.has(it.id)).forEach((it) => it.apply());
+      markRulesSeen(); closeModal(); render();
+      toast(chosen.size ? "Lineamientos aplicados ✓" : "Listo");
+    };
+  });
+}
+
+function rulesCard() {
+  const r = RULES;
+  return `<div class="panel box">
+    <h2>📘 Lineamientos del MEP</h2>
+    <p class="hint">${esc(r.reglamento || "")}</p>
+    <p>Última revisión: <b>${esc(r.ultimaRevision || r.version)}</b>${r.version !== S.mepSeen ? ' · <span class="total-bad">hay cambios sin revisar</span>' : ""}</p>
+    ${(r.novedades || []).length ? `<h3>Novedades</h3><ul class="rem-list">${r.novedades.slice(-6).reverse().map((n) => `<li><span class="rt">${esc(n.texto)}</span><span class="due">${esc(n.fecha)}</span></li>`).join("")}</ul>` : ""}
+    ${(r.pendienteConfirmar || []).length ? `<h3>Por confirmar con la dirección</h3><ul>${r.pendienteConfirmar.map((t) => `<li class="hint">${esc(t)}</li>`).join("")}</ul>` : ""}
+    ${(r.fuentes || []).length ? `<p class="hint">Fuentes: ${r.fuentes.map((f) => `<a href="${esc(f.url)}" target="_blank" rel="noopener">${esc(f.nombre)}</a>`).join(" · ")}</p>` : ""}
+    <button class="btn white small" data-act="check-rules">🔄 Revisar actualizaciones</button>
+  </div>`;
+}
+
 /* =====================================================================
    VISTA: PORCENTAJES
    ===================================================================== */
@@ -937,8 +1043,8 @@ function viewSetup() {
         ${missing.map((m) => `<button class="btn small white" data-act="add-comp" data-key="${m.key}" data-name="${m.name}">＋ ${m.name}</button>`).join("")}
         <button class="btn small white" data-act="add-comp-custom">＋ Otro rubro</button>
       </div>
-      ${presetSig(g.components) !== presetSig(COMP_PRESETS) ? `<p class="hint" style="margin-top:10px">Porcentajes del MEP para primaria (2026): Trabajo cotidiano 50%, Tareas 10%, Pruebas 35%, Asistencia 5%.
-        <button class="btn small" data-act="apply-mep">Usar porcentajes del MEP</button></p>` : `<p class="hint total-ok" style="margin-top:10px">✓ Porcentajes del MEP para primaria (Reglamento 45509-MEP).</p>`}
+      ${presetSig(g.components) !== presetSig(COMP_PRESETS) ? `<p class="hint" style="margin-top:10px">Porcentajes del MEP para primaria: ${COMP_PRESETS.map((c) => `${esc(c.name)} ${c.weight}%`).join(", ")}.
+        <button class="btn small" data-act="apply-mep">Usar porcentajes del MEP</button></p>` : `<p class="hint total-ok" style="margin-top:10px">✓ Porcentajes del MEP para primaria.</p>`}
       ${isSixth(g) ? `<div class="nat-box">
         <h3>🎓 Prueba nacional de 6° grado</h3>
         <p class="hint">En 6° la prueba cuenta para la nota final del año. Las notas de la prueba se escriben en el <b>Resumen anual</b>.</p>
@@ -962,12 +1068,13 @@ function viewSetup() {
         <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${i + 1}° bimestre</b></td>
           <td>del <input type="date" data-act="set-period" data-i="${i}" data-k="start" value="${p.start}"></td>
           <td>al <input type="date" data-act="set-period" data-i="${i}" data-k="end" value="${p.end}"></td></tr>`).join("")}</tbody></table>
-        <p class="hint">Calendario MEP 2027: I periodo del 1 de marzo al 2 de julio, vacaciones del 5 al 16 de julio y II periodo del 19 de julio al 30 de noviembre.</p>
+        <p class="hint">Calendario MEP ${esc(RULES.cursoLectivo)}: ${RULES.periodos.map((p, i) => `${i + 1}° periodo del ${esc(p.start)} al ${esc(p.end)}`).join(", ")}.</p>
         <label class="field">Nota para eximirse de la última prueba<input type="number" data-act="set-exempt" value="${S.exemptMark}" style="width:90px"></label>
-        <p class="hint">Artículo 49 del Reglamento 45509-MEP: puede eximirse de la última prueba del último periodo quien tenga ${S.exemptMark} o más en el primer periodo y ${S.exemptMark} o más en cada componente del último periodo (en materias con al menos dos pruebas por periodo), y además la nota mínima de conducta.</p>
+        <p class="hint">${esc(RULES.eximir?.articulo || "Artículo 49")} del reglamento del MEP: puede eximirse de la última prueba del último periodo quien tenga ${S.exemptMark} o más en el primer periodo y ${S.exemptMark} o más en cada componente del último periodo (en materias con al menos dos pruebas por periodo), y además la nota mínima de conducta.</p>
       </div>
       <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del bimestre es la suma de los aportes.</p>
     </div>
+    ${rulesCard()}
   </div>`;
 }
 
@@ -1118,8 +1225,9 @@ function onViewClick(e) {
     },
     "del-rem"() { S.reminders = S.reminders.filter((r) => r.id !== el.dataset.id); save(); render(); },
     "go-auto"() { const r = getReminders().filter((r) => r.go.view !== "reminders")[+el.dataset.i]; if (r) window.goToReminder(r.go); },
+    "check-rules"() { S.mepSeen === RULES.version && toast("Revisando…", "pop"); loadRules(true); },
     "apply-mep"() {
-      confirmModal("¿Cambiar los rubros de este grupo a los del MEP (Trabajo cotidiano 50%, Tareas 10%, Pruebas 35%, Asistencia 5%)? Las actividades de rubros que ya no existan se borran.", () => {
+      confirmModal(`¿Cambiar los rubros de este grupo a los del MEP (${COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ")})? Las actividades de rubros que ya no existan se borran.`, () => {
         const keep = new Set(COMP_PRESETS.map((c) => c.key));
         g.activities.filter((a) => !keep.has(a.comp)).forEach((a) => delete g.scores[a.id]);
         g.activities = g.activities.filter((a) => keep.has(a.comp));
@@ -1589,3 +1697,4 @@ function exportDoc(groups) {
 /* ---------------- arranque ---------------- */
 initIntro();
 initApp();
+loadRules();

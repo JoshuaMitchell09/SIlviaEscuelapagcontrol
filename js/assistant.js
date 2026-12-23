@@ -20,19 +20,19 @@ const Help = (() => {
     { t: "Cambiar o quitar un estudiante", k: ["cambiar nombre", "corregir nombre", "quitar estudiante", "borrar estudiante", "se fue", "traslado", "quit", "alumno", "estudiante"],
       a: "En **Estudiantes**, tocá el nombre para corregirlo. Con 🗑️ se quita del grupo junto con sus notas (hacé un respaldo antes por si acaso). [[ir:students]]" },
     { t: "Eximir a un estudiante", k: ["exim", "exonera", "exento", "adecuacion", "articulo 49", "90", "95", "ultima prueba"],
-      a: "**Eximirse de la última prueba (art. 49 del Reglamento 45509-MEP):** en **Estudiantes** la página revisa sola quién cumple: 90 o más en el 1° bimestre y 90 o más en cada rubro del 2° bimestre (sin contar la última prueba). Creá la última prueba con su fecha y tocá **Eximir a los que cumplen**. La conducta se revisa aparte.\n\nTambién podés eximir a mano: escribí **E** en una actividad, o tocá 🎓 junto al nombre para eximir de un rubro completo o de la prueba de 6°. El peso de lo eximido se reparte entre los demás rubros. [[ir:students]]" },
+      a: () => "**Eximirse de la última prueba (" + (RULES.eximir?.articulo || "art. 49") + "):** en **Estudiantes** la página revisa sola quién cumple: " + S.exemptMark + " o más en el 1° bimestre y " + S.exemptMark + " o más en cada rubro del 2° bimestre (sin contar la última prueba). Creá la última prueba con su fecha y tocá **Eximir a los que cumplen**. La conducta se revisa aparte.\n\nTambién podés eximir a mano: escribí **E** en una actividad, o tocá 🎓 junto al nombre para eximir de un rubro completo o de la prueba de 6°. El peso de lo eximido se reparte entre los demás rubros. [[ir:students]]" },
     { t: "Cambiar los porcentajes", k: ["porcentaje", "peso", "rubro", "valor", "cotidiano", "extra clase", "asistencia", "proyecto"],
-      a: "Los grupos nuevos usan los porcentajes del MEP para primaria (2026): **Trabajo cotidiano 50%, Tareas 10%, Pruebas 35% y Asistencia 5%**. En **Porcentajes** podés cambiarlos (tienen que sumar 100%) o volver a los del MEP con un botón. [[ir:setup]]" },
+      a: () => "Los grupos nuevos usan los porcentajes del MEP para primaria: **" + COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ") + "**. En **Porcentajes** podés cambiarlos (tienen que sumar 100%) o volver a los del MEP con un botón. [[ir:setup]]" },
     { t: "Cómo se calcula la nota", k: ["calcula", "como se saca", "formula", "por que tiene esa nota", "nota del bimestre"],
       a: "En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La **nota del bimestre** es la suma de esos aportes y la **anual** es el promedio de los bimestres. [[ir:setup]]" },
     { t: "Nota mínima para aprobar", k: ["nota minima", "aprobar con", "70", "minimo", "aprobado"],
       a: "La nota para aprobar (70 por defecto) se cambia en **Porcentajes**, en la parte de Curso lectivo. [[ir:setup]]" },
     { t: "Prueba de 6° grado", k: ["sexto", "6 grado", "prueba nacional", "faro"],
-      a: "Si el grupo es de **6° grado** (se elige en Porcentajes), la prueba nacional cuenta en la nota final. Su nota (0 a 100) se escribe en el **Resumen anual**. Según el MEP pesa 40% de la nota final; se puede cambiar en Porcentajes. [[ir:setup]] [[ir:grades:0]]" },
+      a: () => "Si el grupo es de **6° grado** (se elige en Porcentajes), la prueba nacional cuenta en la nota final. Su nota (0 a 100) se escribe en el **Resumen anual**. Según el MEP pesa " + (RULES.pruebaNacional6?.peso ?? 40) + "% de la nota final; se puede cambiar en Porcentajes. [[ir:setup]] [[ir:grades:0]]" },
     { t: "Crear otro grupo", k: ["grupo nuevo", "otro grupo", "crear grupo", "seccion", "grado", "nombre del grupo", "borrar grupo", "cambiar de grupo"],
       a: "Tocá **+ Grupo** arriba, poné el nombre y el grado. Para cambiar de grupo, usá el selector **Grupo** de arriba. El **nombre** del grupo se cambia (o el grupo se borra) en **Estudiantes**, y el **grado** en **Porcentajes**. [[ir:students]] [[ir:setup]]" },
     { t: "Fechas de los bimestres", k: ["fecha", "bimestre", "calendario", "vacaciones", "periodo"],
-      a: "Calendario MEP 2027: **I periodo** del 1 de marzo al 2 de julio, vacaciones del 5 al 16 de julio y **II periodo** del 19 de julio al 30 de noviembre. Las fechas se cambian en **Porcentajes**, en Curso lectivo. [[ir:setup]]" },
+      a: () => "Calendario MEP " + RULES.cursoLectivo + ": " + RULES.periodos.map((p, i) => `**${i + 1}° periodo** del ${p.start} al ${p.end}`).join(", ") + ". Las fechas se cambian en **Porcentajes**, en Curso lectivo. [[ir:setup]]" },
     { t: "Ver el resumen del año", k: ["promedio", "nota final", "anual", "resumen", "quien pasa", "quien aprueba"],
       a: "Tocá **⭐ Resumen anual** (junto a los bimestres) para ver la nota de cada bimestre, el promedio, la nota final y si aprueba. [[ir:grades:0]]" },
     { t: "Cuotas de materiales", k: ["cuota", "cobro", "hojas", "material", "fotocopias", "abono", "pago"],
@@ -53,6 +53,8 @@ const Help = (() => {
       a: "En el celular, abrí la página y en el menú del navegador elegí **Agregar a pantalla de inicio**. Queda como una app con tu caricatura." },
     { t: "Sonidos y Silvia en la esquina", k: ["sonido", "silencio", "ruido", "ocultar silvia", "quitar muñeca", "esconder"],
       a: "Arriba a la derecha: 🔊 apaga o prende los sonidos y 🚶‍♀️ muestra u oculta a Silvia en la esquina." },
+    { t: "Cambios del MEP", k: ["mep", "lineamiento", "reglamento", "actualiza", "cambio del mep", "norma", "oficial"],
+      a: () => "La página revisa los lineamientos del MEP cada vez que se abre. Si cambian, te muestra un aviso con las novedades y vos elegís qué aplicar a tus grupos (nada cambia sin tu permiso). Última revisión: **" + (RULES.ultimaRevision || RULES.version) + "**. Lo ves en **Porcentajes**, en Lineamientos del MEP. [[ir:setup]]" },
     { t: "Empezar de cero", k: ["borrar todo", "empezar de cero", "reiniciar", "limpiar"],
       a: "En **Archivos**, al final, está **Borrar todo**. Descargá un respaldo antes, porque no se puede deshacer. [[ir:files]]" },
   ];
@@ -153,7 +155,7 @@ const Help = (() => {
       s += words.filter((w) => normName(f.t + " " + f.k.join(" ")).includes(w)).length;
       if (s > score) { score = s; best = f; }
     });
-    if (best && score >= 3) return { text: best.a };
+    if (best && score >= 3) return { text: typeof best.a === "function" ? best.a() : best.a };
     return { html: topicList("No encontré eso. ¿Es alguno de estos temas?") };
   }
 

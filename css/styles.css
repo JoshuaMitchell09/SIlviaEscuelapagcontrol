@@ -636,3 +636,4 @@ body.in-app .scene-svg{filter:saturate(.7)}
 .foot{background:#ffffffd9}
 .intro .sun{background:#f7ecbf;border:2px solid #cdbf93;box-shadow:none;width:70px;height:70px}
 body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
+.chk.upd{display:flex;width:100%;margin:4px 0;text-align:left}
