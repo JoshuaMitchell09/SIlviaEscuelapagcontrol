@@ -7,11 +7,15 @@
 
 const STORE_KEY = "silvia-bitacora-v1";
 
+// Primaria (I y II ciclos), asignaturas básicas, según el Reglamento de Evaluación 45509-MEP (2026)
 const COMP_PRESETS = [
-  { key: "cot", name: "Trabajo cotidiano", weight: 40 },
-  { key: "ext", name: "Extra clase", weight: 20 },
-  { key: "exa", name: "Exámenes", weight: 40 },
+  { key: "cot", name: "Trabajo cotidiano", weight: 50 },
+  { key: "ext", name: "Tareas", weight: 10 },
+  { key: "exa", name: "Pruebas", weight: 35 },
+  { key: "asi", name: "Asistencia", weight: 5 },
 ];
+const OLD_PRESET = "cot:Trabajo cotidiano:40|ext:Extra clase:20|exa:Exámenes:40";
+const presetSig = (cs) => cs.map((c) => `${c.key}:${c.name}:${c.weight}`).join("|");
 const EXTRA_COMP_CHOICES = [
   { key: "asi", name: "Asistencia" },
   { key: "pro", name: "Proyecto" },
@@ -54,26 +58,28 @@ function newGroup(name = "Mi grupo") {
     scores: {}, // scores[activityId][studentId] = número
     log: [], // {id, date, bim, text}
     grade: null, // 1..6 (grado que da la maestra en este grupo)
-    nat: { name: "Prueba nacional", weight: 30 }, // solo cuenta en 6° grado
+    nat: { name: "Prueba nacional", weight: 40 }, // solo cuenta en 6° grado (40% según el MEP)
     natScores: {}, // natScores[studentId] = nota 0–100 o "E" (eximido)
     fees: [], // cuotas: {id, name, amount, due, note, pays: {studentId: {paid, kind}}}
   };
 }
 
+// Calendario MEP 2027: I periodo 1 mar – 2 jul, vacaciones 5–16 jul, II periodo 19 jul – 30 nov
 const DEFAULT_PERIODS = [
-  { start: "2027-03-01", end: "2027-07-09" },
-  { start: "2027-07-12", end: "2027-11-30" },
+  { start: "2027-03-01", end: "2027-07-02" },
+  { start: "2027-07-19", end: "2027-11-30" },
 ];
 
 function defaultState() {
   const g = newGroup("Grupo 1");
   return {
-    version: 2,
+    version: 3,
     teacher: "Silvia Telleria",
     year: 2027,
     bimestres: 2,
     periods: DEFAULT_PERIODS.map((p) => ({ ...p })),
     passMark: 70,
+    exemptMark: 90, // nota para eximirse de la última prueba (art. 49, 45509-MEP)
     groups: [g],
     reminders: [], // {id, text, date, done}
     lastBackup: null,
@@ -101,13 +107,24 @@ function migrate(d) {
   s.groups.forEach((g) => {
     g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
     g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
-    g.nat ||= { name: "Prueba nacional", weight: 30 }; g.natScores ||= {}; g.fees ||= [];
+    g.nat ||= { name: "Prueba nacional", weight: 40 }; g.natScores ||= {}; g.fees ||= [];
     g.students.forEach((st) => { st.exempt ||= {}; });
     if (g.grade === undefined) g.grade = null;
   });
   if ((d.version || 1) < 2) { // curso 2027: 2 bimestres
     s.version = 2; s.bimestres = 2; s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
   }
+  if ((d.version || 1) < 3) { // reglamento 45509-MEP y calendario oficial 2027
+    s.version = 3;
+    const oldP = JSON.stringify([{ start: "2027-03-01", end: "2027-07-09" }, { start: "2027-07-12", end: "2027-11-30" }]);
+    if (JSON.stringify(s.periods) === oldP) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
+    s.groups.forEach((g) => {
+      // solo se actualizan los grupos que aún tenían los valores de ejemplo y ninguna actividad
+      if (presetSig(g.components) === OLD_PRESET && !g.activities.length) g.components = COMP_PRESETS.map((c) => ({ ...c }));
+      if (Number(g.nat?.weight) === 30 && !Object.keys(g.natScores || {}).length) g.nat.weight = 40;
+    });
+  }
+  if (s.exemptMark === undefined) s.exemptMark = 90;
   if (!Array.isArray(s.periods)) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
   fitPeriods(s);
   if (s.ui.bim > s.bimestres) s.ui.bim = 1;
@@ -301,7 +318,7 @@ function initIntro() {
   const enter = (fast) => {
     if (!fast) Sounds.play("pop");
     intro.classList.add("zoom-out");
-    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); Walker.start(); }, fast ? 0 : 900);
+    setTimeout(() => { intro.classList.add("hidden"); $("#app").classList.remove("hidden"); document.body.classList.add("in-app"); Walker.start(); }, fast ? 0 : 900);
   };
   $("#btnOpen").onclick = open;
   wrap.onclick = open;
@@ -383,6 +400,12 @@ function getReminders() {
       if (Number(c.weight) > 0 && !g.activities.some((a) => a.bim === bim && a.comp === c.key))
         out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${bim}° bimestre de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
     }
+  }
+  for (const g of S.groups) {
+    if (!compByKey(g, "exa") || !g.students.length) continue;
+    const r = art49(g);
+    const n = r.rows.filter((x) => x.ok && !x.applied).length;
+    if (r.lastTest && n) out.push({ pri: 1, text: `🎓 ${n} estudiante${n > 1 ? "s" : ""} de ${g.name} cumple${n > 1 ? "n" : ""} para eximirse de “${r.lastTest.name}” (art. 49).`, go: { view: "students", groupId: g.id } });
   }
   for (const g of S.groups) for (const f of g.fees) {
     const tt = feeTotals(g, f);
@@ -673,6 +696,7 @@ function viewStudents() {
         <textarea id="bulkStudents" placeholder="Ana Rodríguez Mora&#10;Luis Pérez Solano&#10;…"></textarea>
         <button class="btn blue" data-act="bulk-students">Agregar todos</button>
       </div>
+      ${art49Card(g)}
       <div class="panel box">
         <h3>🎓 Eximidos</h3>
         ${exemptSummary(g)}
@@ -696,6 +720,56 @@ function exemptLabel(g, key) {
   const [b, k] = key.split(":");
   return `${compByKey(g, k)?.name || k} (${b}° bim.)`;
 }
+/** Artículo 49 (45509-MEP): exención de la última prueba del último periodo.
+ *  Requisitos: al menos dos pruebas en el último periodo; nota >= exemptMark en los periodos anteriores;
+ *  y >= exemptMark en cada componente del último periodo (sin contar la última prueba). La conducta se revisa aparte. */
+function art49(g) {
+  const last = S.bimestres;
+  const testKey = (compByKey(g, "exa") ? "exa" : null);
+  const tests = testKey ? g.activities.filter((a) => a.bim === last && a.comp === testKey)
+    .map((a, i) => ({ a, i })).sort((x, y) => (x.a.date || "").localeCompare(y.a.date || "") || x.i - y.i).map((x) => x.a) : [];
+  const lastTest = tests.length >= 2 ? tests[tests.length - 1] : null;
+  const M = Number(S.exemptMark) || 90;
+  const rows = [...g.students].sort(sortByName).map((s) => {
+    const why = [];
+    for (let b = 1; b < last; b++) {
+      const t = bimGrade(g, s.id, b).total;
+      if (t === null) why.push(`sin nota en el ${b}° bim.`);
+      else if (t < M) why.push(`${fmt(t)} en el ${b}° bim.`);
+    }
+    for (const c of g.components) {
+      if (!(Number(c.weight) > 0) || s.exempt?.[`${last}:${c.key}`]) continue;
+      let got = 0, max = 0, any = false;
+      for (const a of g.activities) {
+        if (a.bim !== last || a.comp !== c.key || (lastTest && a.id === lastTest.id)) continue;
+        const raw = g.scores[a.id]?.[s.id];
+        if (isEx(raw)) continue;
+        const v = num(raw); if (v === null) continue;
+        any = true; got += v; max += Number(a.max) || 0;
+      }
+      if (!any) why.push(`sin notas de ${c.name} en el ${last}° bim.`);
+      else if ((got / max) * 100 < M) why.push(`${fmt((got / max) * 100, 1)}% en ${c.name}`);
+    }
+    const applied = lastTest ? isEx(g.scores[lastTest.id]?.[s.id]) : false;
+    return { s, ok: !why.length, why, applied };
+  });
+  return { lastTest, tests: tests.length, rows, M };
+}
+
+function art49Card(g) {
+  if (!compByKey(g, "exa")) return "";
+  const r = art49(g);
+  const ok = r.rows.filter((x) => x.ok);
+  const pend = ok.filter((x) => !x.applied).length;
+  return `<div class="panel box">
+    <h3>📋 Eximirse de la última prueba (art. 49)</h3>
+    <p class="hint">Se calcula solo: ${r.M} o más en el 1° bimestre y ${r.M} o más en cada rubro del ${S.bimestres}° bimestre, sin contar la última prueba. La conducta revisala aparte.</p>
+    ${!r.lastTest ? `<p class="total-bad">${r.tests === 0 ? "Todavía no hay pruebas" : "Hay solo 1 prueba"} en el ${S.bimestres}° bimestre. Creá la última prueba (con su fecha) para poder marcar a los eximidos.</p>` : `<p>Última prueba: <b>${esc(r.lastTest.name)}</b>${r.lastTest.date ? ` (${esc(r.lastTest.date)})` : ""}</p>`}
+    ${g.students.length ? `<ul class="rem-list">${r.rows.map((x) => `<li><span class="rt"><b>${esc(x.s.name)}</b>: ${x.applied ? "🎓 Eximido" : x.ok ? "✅ Cumple" : `<span class="hint">no cumple (${esc(x.why.slice(0, 2).join(", "))}${x.why.length > 2 ? "…" : ""})</span>`}</span></li>`).join("")}</ul>` : `<p class="hint">Primero agregá estudiantes.</p>`}
+    ${r.lastTest && pend ? `<button class="btn" data-act="apply-art49">${pend === 1 ? "Eximir al estudiante que cumple" : `Eximir a los ${pend} que cumplen`}</button>` : ""}
+  </div>`;
+}
+
 function exemptSummary(g) {
   const rows = [...g.students].sort(sortByName).filter((s) => Object.keys(s.exempt || {}).length);
   if (!rows.length) return `<p class="hint">Nadie está eximido.</p>`;
@@ -863,6 +937,8 @@ function viewSetup() {
         ${missing.map((m) => `<button class="btn small white" data-act="add-comp" data-key="${m.key}" data-name="${m.name}">＋ ${m.name}</button>`).join("")}
         <button class="btn small white" data-act="add-comp-custom">＋ Otro rubro</button>
       </div>
+      ${presetSig(g.components) !== presetSig(COMP_PRESETS) ? `<p class="hint" style="margin-top:10px">Porcentajes del MEP para primaria (2026): Trabajo cotidiano 50%, Tareas 10%, Pruebas 35%, Asistencia 5%.
+        <button class="btn small" data-act="apply-mep">Usar porcentajes del MEP</button></p>` : `<p class="hint total-ok" style="margin-top:10px">✓ Porcentajes del MEP para primaria (Reglamento 45509-MEP).</p>`}
       ${isSixth(g) ? `<div class="nat-box">
         <h3>🎓 Prueba nacional de 6° grado</h3>
         <p class="hint">En 6° la prueba cuenta para la nota final del año. Las notas de la prueba se escriben en el <b>Resumen anual</b>.</p>
@@ -886,7 +962,9 @@ function viewSetup() {
         <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${i + 1}° bimestre</b></td>
           <td>del <input type="date" data-act="set-period" data-i="${i}" data-k="start" value="${p.start}"></td>
           <td>al <input type="date" data-act="set-period" data-i="${i}" data-k="end" value="${p.end}"></td></tr>`).join("")}</tbody></table>
-        <p class="hint">Clases del 1 de marzo al 30 de noviembre de 2027. Ajustá dónde termina el 1° bimestre y empieza el 2° según las vacaciones de medio año del calendario oficial.</p>
+        <p class="hint">Calendario MEP 2027: I periodo del 1 de marzo al 2 de julio, vacaciones del 5 al 16 de julio y II periodo del 19 de julio al 30 de noviembre.</p>
+        <label class="field">Nota para eximirse de la última prueba<input type="number" data-act="set-exempt" value="${S.exemptMark}" style="width:90px"></label>
+        <p class="hint">Artículo 49 del Reglamento 45509-MEP: puede eximirse de la última prueba del último periodo quien tenga ${S.exemptMark} o más en el primer periodo y ${S.exemptMark} o más en cada componente del último periodo (en materias con al menos dos pruebas por periodo), y además la nota mínima de conducta.</p>
       </div>
       <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del bimestre es la suma de los aportes.</p>
     </div>
@@ -1040,6 +1118,26 @@ function onViewClick(e) {
     },
     "del-rem"() { S.reminders = S.reminders.filter((r) => r.id !== el.dataset.id); save(); render(); },
     "go-auto"() { const r = getReminders().filter((r) => r.go.view !== "reminders")[+el.dataset.i]; if (r) window.goToReminder(r.go); },
+    "apply-mep"() {
+      confirmModal("¿Cambiar los rubros de este grupo a los del MEP (Trabajo cotidiano 50%, Tareas 10%, Pruebas 35%, Asistencia 5%)? Las actividades de rubros que ya no existan se borran.", () => {
+        const keep = new Set(COMP_PRESETS.map((c) => c.key));
+        g.activities.filter((a) => !keep.has(a.comp)).forEach((a) => delete g.scores[a.id]);
+        g.activities = g.activities.filter((a) => keep.has(a.comp));
+        g.components = COMP_PRESETS.map((c) => ({ ...c }));
+        save(); render(); toast("Porcentajes del MEP aplicados ✓");
+      });
+    },
+    "apply-art49"() {
+      const res = art49(g);
+      if (!res.lastTest) return toast("Primero creá la última prueba del periodo", "oops");
+      const ok = res.rows.filter((r) => r.ok && !r.applied);
+      if (!ok.length) return toast("No hay estudiantes nuevos para eximir", "oops");
+      confirmModal(`¿Eximir a ${ok.length} estudiante(s) de “${res.lastTest.name}”? Recordá revisar que tengan la nota mínima de conducta.`, () => {
+        g.scores[res.lastTest.id] ||= {};
+        ok.forEach((r) => { g.scores[res.lastTest.id][r.s.id] = "E"; });
+        save(); render(); toast(`${ok.length} eximido(s) de ${res.lastTest.name} 🎓`);
+      });
+    },
     "exempt-student"() { exemptModal(g.students.find((x) => x.id === el.dataset.id)); },
     "add-fee"() {
       const name = $("#feeName").value.trim(); const amount = num($("#feeAmount").value);
@@ -1144,6 +1242,7 @@ function onViewChange(e) {
   else if (act === "set-grade") { g.grade = num(el.value); save(); render(); toast(isSixth(g) ? "6° grado: se agregó la prueba nacional 🎓" : `Grado guardado`); }
   else if (act === "nat-name") { g.nat.name = el.value.trim() || "Prueba nacional"; save(); }
   else if (act === "nat-weight") { g.nat.weight = Math.min(100, Math.max(0, num(el.value) ?? 0)); save(); render(); }
+  else if (act === "set-exempt") { S.exemptMark = num(el.value) ?? 90; save(); }
   else if (act === "set-pass") { S.passMark = num(el.value) ?? 70; save(); }
   else if (act === "import-xlsx" && el.files[0]) { importSpreadsheet(el.files[0]); el.value = ""; }
   else if (act === "restore-txt" && el.files[0]) { restoreTxt(el.files[0]); el.value = ""; }

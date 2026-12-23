@@ -5,7 +5,7 @@
 
 /* ---------------- fondo ---------------- */
 function buildScene() {
-  const W = 1600, H = 900, INK = "#34452f";
+  const W = 1600, H = 900, INK = "#9aa596";
   const rnd = (() => { let s = 7; return () => (s = (s * 9301 + 49297) % 233280) / 233280; })();
   const scallop = (y0, amp, step, fill, stroke = INK) => {
     let d = `M0 ${H} L0 ${y0}`;
@@ -13,34 +13,34 @@ function buildScene() {
       const h = y0 - amp * (0.5 + rnd());
       d += ` Q${x + step / 2} ${h} ${x + step} ${y0 + rnd() * 8}`;
     }
-    return `<path d="${d} L${W + step} ${H} Z" fill="${fill}" stroke="${stroke}" stroke-width="3" stroke-linejoin="round"/>`;
+    return `<path d="${d} L${W + step} ${H} Z" fill="${fill}" stroke="${stroke}" stroke-width="1.4" stroke-linejoin="round"/>`;
   };
   // pinceladas de árboles en la colina
   let treeDots = "";
   for (let i = 0; i < 70; i++) {
     const x = rnd() * W, y = 250 + rnd() * 120, r = 12 + rnd() * 16;
-    treeDots += `<path d="M${x - r} ${y} q${r / 2} ${-r} ${r} ${-r * 0.2} q${r / 2} ${-r * 0.9} ${r} 0" fill="none" stroke="#6f9d5f" stroke-width="2.5" stroke-linecap="round"/>`;
+    treeDots += `<path d="M${x - r} ${y} q${r / 2} ${-r} ${r} ${-r * 0.2} q${r / 2} ${-r * 0.9} ${r} 0" fill="none" stroke="#c3cdbb" stroke-width="1.2" stroke-linecap="round"/>`;
   }
   // baranda de piedra
   let rail = "";
   for (let x = 10; x < W; x += 34) {
     if (x > 690 && x < 910) continue; // abertura del camino
-    rail += `<path d="M${x} 520 q-6 10 0 20 q6 10 0 22 h14 q-6 -12 0 -22 q6 -10 0 -20 z" fill="#f1ede0" stroke="${INK}" stroke-width="2"/>`;
+    rail += `<path d="M${x} 520 q-6 10 0 20 q6 10 0 22 h14 q-6 -12 0 -22 q6 -10 0 -20 z" fill="#f2efe8" stroke="${INK}" stroke-width="1"/>`;
   }
   // arbolitos podados a los lados del camino
   let topi = "";
   const rows = [[640, 560, 22], [560, 590, 28], [460, 630, 34], [330, 690, 42]];
   rows.forEach(([xl, y, r]) => {
     [xl, W - xl].forEach((x) => {
-      topi += `<rect x="${x - 4}" y="${y}" width="8" height="${r * 1.2}" fill="#8a6a4a" stroke="${INK}" stroke-width="2"/>
-        <rect x="${x - r * 0.6}" y="${y + r * 1.1}" width="${r * 1.2}" height="${r * 0.7}" fill="#cfd8c2" stroke="${INK}" stroke-width="2"/>
-        <circle cx="${x}" cy="${y - r * 0.2}" r="${r}" fill="#9ccf86" stroke="${INK}" stroke-width="2.5"/>
-        <path d="M${x - r * 0.5} ${y - r * 0.3} q${r * 0.3} ${-r * 0.4} ${r * 0.6} 0" fill="none" stroke="#c9eab6" stroke-width="3" stroke-linecap="round"/>`;
+      topi += `<rect x="${x - 4}" y="${y}" width="8" height="${r * 1.2}" fill="#c3b5a3" stroke="${INK}" stroke-width="1"/>
+        <rect x="${x - r * 0.6}" y="${y + r * 1.1}" width="${r * 1.2}" height="${r * 0.7}" fill="#e2e5dc" stroke="${INK}" stroke-width="1"/>
+        <circle cx="${x}" cy="${y - r * 0.2}" r="${r}" fill="#cbd7c1" stroke="${INK}" stroke-width="1.2"/>
+        <path d="M${x - r * 0.5} ${y - r * 0.3} q${r * 0.3} ${-r * 0.4} ${r * 0.6} 0" fill="none" stroke="#e3ebdc" stroke-width="1.4" stroke-linecap="round"/>`;
     });
   });
   // setos
-  const hedge = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="#86bf70" stroke="${INK}" stroke-width="2.5"/>
-    <path d="M${x + 10} ${y + h * 0.4} q${w / 4} ${-h * 0.3} ${w / 2} 0" fill="none" stroke="#b6e19e" stroke-width="3" stroke-linecap="round"/>`;
+  const hedge = (x, y, w, h) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${h / 2}" fill="#cdd8c3" stroke="${INK}" stroke-width="1.2"/>
+    <path d="M${x + 10} ${y + h * 0.4} q${w / 4} ${-h * 0.3} ${w / 2} 0" fill="none" stroke="#e1e9da" stroke-width="1.4" stroke-linecap="round"/>`;
   // flores
   let flowers = "";
   const fc = ["#ff9aa8", "#ffd84d", "#c5a8ff", "#ffffff", "#ff8b7e"];
@@ -53,37 +53,37 @@ function buildScene() {
   return `
   <svg class="scene-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMax slice" aria-hidden="true">
     <defs>
-      <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d7eefa"/><stop offset="1" stop-color="#f6fcff"/></linearGradient>
-      <linearGradient id="lawnG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#d7ecc0"/><stop offset="1" stop-color="#b9dc9c"/></linearGradient>
+      <linearGradient id="skyG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#eef2f3"/><stop offset="1" stop-color="#f8f9f8"/></linearGradient>
+      <linearGradient id="lawnG" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e9eee2"/><stop offset="1" stop-color="#dfe6d6"/></linearGradient>
     </defs>
     <rect width="${W}" height="${H}" fill="url(#skyG)"/>
-    <g class="sc-cloud" style="animation-duration:70s"><path d="M120 120 q10 -40 50 -30 q20 -30 55 -5 q35 -5 35 30 z" fill="#fff" stroke="${INK}" stroke-width="2.5"/></g>
-    <g class="sc-cloud" style="animation-duration:95s;animation-delay:-40s"><path d="M1150 90 q10 -34 44 -26 q18 -26 48 -4 q30 -4 30 30 z" fill="#fff" stroke="${INK}" stroke-width="2.5"/></g>
-    ${scallop(230, 40, 90, "#cfe6bf")}
-    ${scallop(300, 50, 70, "#b4d79f")}
+    <g class="sc-cloud" style="animation-duration:70s"><path d="M120 120 q10 -40 50 -30 q20 -30 55 -5 q35 -5 35 30 z" fill="#fff" stroke="${INK}" stroke-width="1.2"/></g>
+    <g class="sc-cloud" style="animation-duration:95s;animation-delay:-40s"><path d="M1150 90 q10 -34 44 -26 q18 -26 48 -4 q30 -4 30 30 z" fill="#fff" stroke="${INK}" stroke-width="1.2"/></g>
+    ${scallop(230, 40, 90, "#e3e9dd")}
+    ${scallop(300, 50, 70, "#d6dfcf")}
     ${treeDots}
     <!-- lago -->
-    <rect x="0" y="400" width="${W}" height="80" fill="#bfe1ee" stroke="${INK}" stroke-width="3"/>
-    <g stroke="#ffffff" stroke-width="3" stroke-linecap="round" class="sc-waves">
+    <rect x="0" y="400" width="${W}" height="80" fill="#dde8ec" stroke="${INK}" stroke-width="1.4"/>
+    <g stroke="#ffffff" stroke-width="1.4" stroke-linecap="round" class="sc-waves">
       <path d="M120 430 h60 M420 450 h90 M800 425 h70 M1150 445 h80 M1400 430 h60"/>
     </g>
     <!-- césped -->
-    <rect x="0" y="478" width="${W}" height="${H - 478}" fill="url(#lawnG)" stroke="${INK}" stroke-width="3"/>
-    <rect x="0" y="512" width="${W}" height="10" fill="#f1ede0" stroke="${INK}" stroke-width="2"/>
+    <rect x="0" y="478" width="${W}" height="${H - 478}" fill="url(#lawnG)" stroke="${INK}" stroke-width="1.4"/>
+    <rect x="0" y="512" width="${W}" height="10" fill="#f2efe8" stroke="${INK}" stroke-width="1"/>
     ${rail}
-    <rect x="0" y="560" width="${W}" height="10" fill="#f1ede0" stroke="${INK}" stroke-width="2"/>
+    <rect x="0" y="560" width="${W}" height="10" fill="#f2efe8" stroke="${INK}" stroke-width="1"/>
     <!-- camino -->
-    <path d="M700 520 L900 520 L1240 ${H} L360 ${H} Z" fill="#efe5cf" stroke="${INK}" stroke-width="3"/>
+    <path d="M700 520 L900 520 L1240 ${H} L360 ${H} Z" fill="#efeadf" stroke="${INK}" stroke-width="1.4"/>
     ${topi}
     ${hedge(60, 600, 260, 40)}${hedge(1280, 600, 260, 40)}
     ${hedge(-20, 690, 300, 50)}${hedge(1320, 690, 300, 50)}
     <!-- fuente -->
     <g class="fountain">
-      <ellipse cx="800" cy="760" rx="230" ry="46" fill="#e6e0cf" stroke="${INK}" stroke-width="3"/>
-      <ellipse cx="800" cy="752" rx="205" ry="34" fill="#a9d8ec" stroke="${INK}" stroke-width="2.5"/>
-      <path d="M640 752 q40 -8 80 0 M880 748 q40 -8 80 0" stroke="#fff" stroke-width="3" fill="none" stroke-linecap="round"/>
-      <rect x="786" y="660" width="28" height="92" fill="#e6e0cf" stroke="${INK}" stroke-width="2.5"/>
-      <ellipse cx="800" cy="662" rx="60" ry="12" fill="#e6e0cf" stroke="${INK}" stroke-width="2.5"/>
+      <ellipse cx="800" cy="760" rx="230" ry="46" fill="#ebe7dd" stroke="${INK}" stroke-width="1.4"/>
+      <ellipse cx="800" cy="752" rx="205" ry="34" fill="#dce8ec" stroke="${INK}" stroke-width="1.2"/>
+      <path d="M640 752 q40 -8 80 0 M880 748 q40 -8 80 0" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round"/>
+      <rect x="786" y="660" width="28" height="92" fill="#ebe7dd" stroke="${INK}" stroke-width="1.2"/>
+      <ellipse cx="800" cy="662" rx="60" ry="12" fill="#ebe7dd" stroke="${INK}" stroke-width="1.2"/>
       <g class="jet" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round">
         <path d="M800 655 C795 560 805 520 800 470" stroke="#d6f0fb" stroke-width="16"/>
         <path d="M800 655 C795 560 805 520 800 470" class="j1"/>
@@ -91,7 +91,6 @@ function buildScene() {
         <path d="M800 480 C840 500 865 560 860 640" class="j2"/>
       </g>
     </g>
-    ${flowers}
     <!-- arbustos del frente -->
     ${hedge(-40, 830, 380, 90)}${hedge(1260, 830, 400, 90)}
   </svg>`;

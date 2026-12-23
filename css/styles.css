@@ -628,3 +628,11 @@ tr.fee-part td{background:#fff7d6!important}
 .topic-list{list-style:none;padding:0;margin:6px 0 0}
 .topic-list li{padding:2px 0}
 .topic-list .link-btn{text-align:left;padding:0;font-size:16px;color:#2c5d8a}
+
+/* ===== Fondo más sobrio ===== */
+body{background:#f3f1ec;background-image:none}
+body.in-app .scene{opacity:.45}
+body.in-app .scene-svg{filter:saturate(.7)}
+.foot{background:#ffffffd9}
+.intro .sun{background:#f7ecbf;border:2px solid #cdbf93;box-shadow:none;width:70px;height:70px}
+body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
