@@ -637,3 +637,5 @@ body.in-app .scene-svg{filter:saturate(.7)}
 .intro .sun{background:#f7ecbf;border:2px solid #cdbf93;box-shadow:none;width:70px;height:70px}
 body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
 .chk.upd{display:flex;width:100%;margin:4px 0;text-align:left}
+.intro-clock{display:inline-block;margin-top:6px!important;font-size:22px;background:#ffffffcc;border:2px solid #0003;border-radius:12px;padding:2px 14px}
+@media (max-width:760px){.intro-clock{font-size:17px}}

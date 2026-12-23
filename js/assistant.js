@@ -54,7 +54,7 @@ const Help = (() => {
     { t: "Sonidos y Silvia en la esquina", k: ["sonido", "silencio", "ruido", "ocultar silvia", "quitar muñeca", "esconder"],
       a: "Arriba a la derecha: 🔊 apaga o prende los sonidos y 🚶‍♀️ muestra u oculta a Silvia en la esquina." },
     { t: "Cambios del MEP", k: ["mep", "lineamiento", "reglamento", "actualiza", "cambio del mep", "norma", "oficial"],
-      a: () => "La página revisa los lineamientos del MEP cada vez que se abre. Si cambian, te muestra un aviso con las novedades y vos elegís qué aplicar a tus grupos (nada cambia sin tu permiso). Última revisión: **" + (RULES.ultimaRevision || RULES.version) + "**. Lo ves en **Porcentajes**, en Lineamientos del MEP. [[ir:setup]]" },
+      a: () => "La página revisa los lineamientos del MEP cada vez que se abre. Si cambian, **se actualiza sola**: porcentajes, notas recalculadas, fechas, prueba de 6° y nota para eximir. Te muestra un resumen de lo que cambió (con botón Deshacer). Última revisión: **" + (RULES.ultimaRevision || RULES.version) + "**. Lo ves en **Porcentajes**, en Lineamientos del MEP. [[ir:setup]]" },
     { t: "Empezar de cero", k: ["borrar todo", "empezar de cero", "reiniciar", "limpiar"],
       a: "En **Archivos**, al final, está **Borrar todo**. Descargá un respaldo antes, porque no se puede deshacer. [[ir:files]]" },
   ];
