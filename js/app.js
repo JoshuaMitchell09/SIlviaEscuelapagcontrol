@@ -273,8 +273,9 @@ function initIntro() {
     </div>`;
   // "toc toc" para invitar a abrir
   const knock = $("#knock");
+  let knocks = 0;
   const knockLoop = setInterval(() => {
-    if (wrap.classList.contains("open")) return clearInterval(knockLoop);
+    if (wrap.classList.contains("open") || ++knocks > 2) return clearInterval(knockLoop);
     wrap.classList.remove("knocking"); void wrap.offsetWidth; wrap.classList.add("knocking");
     knock.classList.add("show"); setTimeout(() => knock.classList.remove("show"), 1300);
   }, 3500);
@@ -294,7 +295,6 @@ function initIntro() {
       typeSpeech(welcomeText());
     }, 3200);
     setTimeout(() => $("#welcomeCard")?.classList.add("show"), 3600);
-    setTimeout(() => Sounds.play("tweet"), 4800);
     $("#btnOpen").classList.add("hidden");
     setTimeout(() => $("#btnEnter").classList.remove("hidden"), 3400);
   };
@@ -334,7 +334,7 @@ function typeSpeech(text) {
 
 function confetti() {
   const colors = ["#ffd84d", "#ff8b7e", "#7cc6f2", "#9fe08f", "#c5a8ff", "#ffffff"];
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 24; i++) {
     const c = document.createElement("div");
     c.className = "confetti";
     c.style.left = Math.random() * 100 + "vw";
@@ -479,7 +479,7 @@ function afterRender() {
 function initApp() {
   $("#groupSelect").onchange = (e) => { S.ui.groupId = e.target.value; save(); render(); Sounds.play("pop"); };
   $("#btnNewGroup").onclick = () => groupModal();
-  $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "¡Aquí ando! 🚶‍♀️" : "Silvia se fue a descansar 😴", "pop"); };
+  $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "Silvia está de vuelta" : "Silvia se fue a descansar 😴", "pop"); };
   $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
   $("#bimTabs").onclick = (e) => {
     const b = e.target.closest("[data-bim]"); if (!b) return;

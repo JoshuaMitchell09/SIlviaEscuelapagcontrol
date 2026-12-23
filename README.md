@@ -17,4 +17,5 @@ Abrí `index.html` en Chrome o Edge (doble clic). No necesita internet, ni insta
 Los datos se guardan automáticamente en el navegador.
 - **Eximidos**: en una actividad se escribe `E`, o con 🎓 en Estudiantes se exime a un estudiante de un rubro completo en un bimestre (o de la prueba de 6°). El peso de ese rubro se reparte entre los demás.
 - **Cuotas**: para hojas, fotocopias o materiales. Se anota cuánto pagó cada estudiante o si trajo el material, y se ve quién debe y cuánto falta.
-- **Ayudante IA** (botón 💬): responde dudas sobre cómo usar la página y consultas sobre los grupos. Sin clave funciona en modo básico (preguntas frecuentes). Con una clave de API de Anthropic (⚙️, se guarda solo en ese navegador) usa Claude. Por defecto los nombres de los estudiantes se envían como códigos (Est-01…).
+- **Ayuda** (botón ❓): asistente con un manual incorporado para resolver dudas de cómo usar la página. No usa internet ni IA; también responde quién debe cuotas, qué falta y quién va bajo.
+- **Movimiento tranquilo**: el fondo está quieto y Silvia se queda en la esquina; si el aparato tiene activado "reducir movimiento", no se anima nada.

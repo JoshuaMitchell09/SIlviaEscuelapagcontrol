@@ -592,3 +592,39 @@ tr.fee-part td{background:#fff7d6!important}
   .ai-msg{font-size:16px}
 }
 @media print{.ai-fab,.ai-panel{display:none!important}}
+
+/* =====================================================================
+   MODO TRANQUILO: menos movimiento para no cansar la vista
+   ===================================================================== */
+/* fondo quieto */
+.sc-cloud,.sc-waves,.jet .j1,.jet .j2,.intro .sun{animation:none!important}
+/* Silvia quieta en la esquina; solo saluda un momento al hablar */
+.walker{left:10px;transform:none!important}
+.walker.walking .maestra{animation:none}
+.walker.waving .maestra{animation:none}
+.walker.waving .brazo{animation:waveArm .5s ease-in-out 4 alternate}
+.walker.waving .saludo-lineas{animation:lines .84s steps(2) 2}
+.w-bubble{animation:fadeUp .25s ease-out}
+@keyframes fadeUp{from{opacity:0;transform:translateY(6px)}}
+/* bienvenida: saluda unos segundos y se queda quieta */
+.intro-silvia.waving .maestra{animation:sway 1.6s ease-in-out 2 alternate}
+.intro-silvia.waving .brazo{animation:waveArm .45s ease-in-out 8 alternate}
+.intro-silvia.waving .saludo-lineas{animation:lines .84s steps(2) 4}
+.intro-silvia.waving .brillo{animation:sparkle 1.8s ease-in-out 2}
+/* botones sin giros */
+.btn:hover{transform:translate(-1px,-1px)}
+.ai-fab:hover{transform:translate(-1px,-1px)}
+.bim.active{transform:translateY(-3px)}
+.intro-title h1{transform:none}
+/* quien prefiere menos movimiento en su sistema: nada se mueve */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .intro-title h1 span{opacity:1!important;transform:none!important}
+  .house-wrap.open .intro-silvia{opacity:1;transform:translate(175%,-4%) scale(1.15)}
+  .confetti{display:none}
+}
+.ai-fab{background:#fff}
+.ai-form input{flex:1;min-width:0;font-size:17px}
+.topic-list{list-style:none;padding:0;margin:6px 0 0}
+.topic-list li{padding:2px 0}
+.topic-list .link-btn{text-align:left;padding:0;font-size:16px;color:#2c5d8a}

@@ -106,12 +106,13 @@ const MAESTRA_HTML = `<div class="w-svg" role="button" title="Tocame y te digo q
   </div>
 </div>`;
 
+/* Silvia acompañante: se queda quieta en una esquina (sin caminar, para no cansar la vista).
+   Saluda una vez al entrar y, si hay pendientes, avisa uno cada pocos minutos. Tocarla muestra el siguiente. */
 const Walker = (() => {
-  let el, svg, bubble, textEl, goBtn;
-  let x = -140, dir = 1, target = 200, state = "idle", last = 0, timer = null, idx = 0, started = false, current = null;
-  const SPEED = 70; // px/seg
-  const WIDTH_BASE = 110;
-  let WIDTH = WIDTH_BASE;
+  let el, fig, bubble, textEl, goBtn;
+  let timer = null, every = null, idx = 0, started = false, current = null;
+  const PAUSE = 180000; // un aviso cada 3 minutos como máximo
+  const SHOW = 9000;    // tiempo que se ve el globo
   let enabled = localStorage.getItem("silvia-walker") !== "0";
 
   function mount() {
@@ -121,119 +122,57 @@ const Walker = (() => {
     el.innerHTML = `<div class="w-bubble hidden"><button class="w-x" title="Cerrar">✕</button><div class="w-text"></div>
       <div class="w-actions"><button class="btn small w-go hidden">Ir ➜</button><button class="btn small white w-next">Otro</button></div></div>${MAESTRA_HTML}`;
     document.body.appendChild(el);
-    svg = el.querySelector(".w-svg");
+    fig = el.querySelector(".w-svg");
     bubble = el.querySelector(".w-bubble");
     textEl = el.querySelector(".w-text");
     goBtn = el.querySelector(".w-go");
-    svg.addEventListener("click", () => { Sounds.play("boing"); talk(nextMessage()); });
-    el.querySelector(".w-x").onclick = () => { hideBubble(); walkSomewhere(); };
+    fig.addEventListener("click", () => { Sounds.play("pop"); talk(nextMessage()); });
+    el.querySelector(".w-x").onclick = hideBubble;
     el.querySelector(".w-next").onclick = () => talk(nextMessage());
-    goBtn.onclick = () => { if (current?.go) window.goToReminder(current.go); hideBubble(); walkSomewhere(); };
+    goBtn.onclick = () => { if (current?.go) window.goToReminder(current.go); hideBubble(); };
   }
 
   function greeting() {
     const h = new Date().getHours();
     const saludo = h < 12 ? "¡Buenos días" : h < 18 ? "¡Buenas tardes" : "¡Buenas noches";
     const n = window.getReminders ? window.getReminders().length : 0;
-    return { text: `${saludo}! 👋 Soy la maestra Silvia. ${n ? `Tengo ${n} recordatorio${n > 1 ? "s" : ""} para vos.` : "¡Todo está al día! 🌟"}` };
+    return { text: `${saludo}! ${n ? `Tenés ${n} pendiente${n > 1 ? "s" : ""}. Tocame para verlos.` : "Todo está al día."}` };
   }
-
-  const cheers = [
-    "¡Qué lindo día para enseñar! ☀️",
-    "Tocame cuando quieras y te digo qué falta 😊",
-    "¡Todo al día! Me voy a dar una vueltita por el parque 🌳",
-    "¿Ya tomaste agüita hoy? 💧",
-  ];
 
   function nextMessage() {
     const list = window.getReminders ? window.getReminders() : [];
-    if (!list.length) return { text: cheers[idx++ % cheers.length] };
-    const m = list[idx++ % list.length];
-    return m;
+    if (!list.length) return { text: "Todo está al día. 🌟" };
+    return list[idx++ % list.length];
   }
 
   function talk(msg) {
     current = msg;
-    state = "talk";
-    el.classList.remove("walking");
-    el.classList.add("waving");
     textEl.textContent = msg.text;
     goBtn.classList.toggle("hidden", !msg.go);
     bubble.classList.remove("hidden");
-    requestAnimationFrame(placeBubble);
-    placeBubble();
-    Sounds.play("tweet");
+    // saludo corto con la mano (unos segundos) y luego quieta
+    el.classList.remove("waving"); void el.offsetWidth; el.classList.add("waving");
     clearTimeout(timer);
-    timer = setTimeout(() => { hideBubble(); walkSomewhere(); }, msg.go ? 11000 : 7000);
-  }
-
-  // que el globo nunca se salga de la pantalla (también en celular)
-  function placeBubble() {
-    if (bubble.classList.contains("hidden")) return;
-    const bw = bubble.offsetWidth || 260;
-    const wW = el.offsetWidth || WIDTH;
-    const vw = window.innerWidth;
-    let left = wW * 0.4; // a la derecha de la cabeza
-    left = Math.min(left, vw - 12 - bw - x);
-    left = Math.max(left, 12 - x);
-    bubble.style.left = left + "px";
-    const arrow = Math.min(bw - 34, Math.max(14, wW * 0.5 - left - 10));
-    bubble.style.setProperty("--arrow", arrow + "px");
+    timer = setTimeout(hideBubble, msg.go ? SHOW + 4000 : SHOW);
   }
 
   function hideBubble() { bubble.classList.add("hidden"); el.classList.remove("waving"); }
-
-  function walkSomewhere() {
-    clearTimeout(timer);
-    WIDTH = el.offsetWidth || WIDTH_BASE;
-    const max = window.innerWidth - WIDTH - 10;
-    // a veces sale de la pantalla y vuelve a entrar por el otro lado
-    if (Math.random() < 0.2) target = dir > 0 ? window.innerWidth + 40 : -WIDTH - 40;
-    else {
-      let t; do { t = 20 + Math.random() * Math.max(40, max - 20); } while (Math.abs(t - x) < 150 && max > 400);
-      target = t;
-    }
-    dir = target > x ? 1 : -1;
-    state = "walk";
-    el.classList.add("walking");
-    el.classList.remove("waving");
-  }
-
-  function frame(ts) {
-    const dt = Math.min(0.05, (ts - (last || ts)) / 1000);
-    last = ts;
-    if (state === "walk") {
-      x += dir * SPEED * dt;
-      if ((dir > 0 && x >= target) || (dir < 0 && x <= target)) {
-        x = target;
-        if (x > window.innerWidth) { x = -WIDTH - 20; walkSomewhere(); }
-        else if (x < -WIDTH) { x = window.innerWidth + 20; walkSomewhere(); }
-        else { state = "pause"; el.classList.remove("walking"); timer = setTimeout(() => talk(nextMessage()), 600); }
-      }
-    }
-    el.style.transform = `translateX(${x}px)`;
-    svg.style.transform = `scaleX(${dir})`;
-    requestAnimationFrame(frame);
-  }
 
   function start() {
     if (started) return;
     started = true;
     el.classList.toggle("hidden", !enabled);
-    x = -WIDTH; target = Math.min(window.innerWidth * 0.3, 360); dir = 1;
-    state = "walk"; el.classList.add("walking");
-    // primera parada: saludo
-    const firstStop = () => {
-      if (state === "walk") return requestAnimationFrame(firstStop);
-      clearTimeout(timer); talk(greeting());
-    };
-    requestAnimationFrame(frame);
-    requestAnimationFrame(firstStop);
+    setTimeout(() => enabled && talk(greeting()), 1200);
+    every = setInterval(() => {
+      if (!enabled || document.hidden || !bubble.classList.contains("hidden")) return;
+      const list = window.getReminders ? window.getReminders() : [];
+      if (list.length) talk(nextMessage());
+    }, PAUSE);
   }
 
   return {
     mount, start,
-    toggle() { enabled = !enabled; localStorage.setItem("silvia-walker", enabled ? "1" : "0"); if (started) el.classList.toggle("hidden", !enabled); return enabled; },
+    toggle() { enabled = !enabled; localStorage.setItem("silvia-walker", enabled ? "1" : "0"); if (started) el.classList.toggle("hidden", !enabled); if (!enabled) hideBubble(); return enabled; },
     get enabled() { return enabled; },
     say(text) { talk({ text }); },
   };
