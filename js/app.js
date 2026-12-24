@@ -90,10 +90,11 @@ const BUILTIN_RULES = {
 let RULES = BUILTIN_RULES;
 const mepSig = (r) => ({ comp: [1, 2].map((k) => presetSig(r.componentesPorCiclo?.[k] || r.componentesPrimaria)).join("||"), per: JSON.stringify(r.periodos), p6: r.pruebaNacional6?.peso, ex: r.eximir?.nota, min: r.notaMinima ?? null });
 
-const cicloOf = (g) => (!g.grade ? null : Number(g.grade) <= 3 ? 1 : 2);
+const cicloOf = (g) => (g.grade ? (Number(g.grade) <= 3 ? 1 : 2) : g.ciclo ? Number(g.ciclo) : null);
+const GRADES_OF = { 1: [1, 2, 3], 2: [4, 5, 6] };
 const CICLO_NAME = { 1: "Primer ciclo", 2: "Segundo ciclo" };
 const CICLO_LONG = { 1: "Primer ciclo (1°, 2° y 3° grado)", 2: "Segundo ciclo (4°, 5° y 6° grado)" };
-const gradeLabel = (g) => (g.grade ? `${g.grade}° grado · ${CICLO_NAME[cicloOf(g)]}` : "grado sin elegir");
+const gradeLabel = (g) => (g.grade ? `${g.grade}° grado · ${CICLO_NAME[cicloOf(g)]}` : cicloOf(g) ? `${CICLO_NAME[cicloOf(g)]} · grado sin elegir` : "grado sin elegir");
 /** Porcentajes del MEP que le tocan a un grupo según su ciclo. */
 const presetFor = (g) => ((cicloOf(g) && RULES.componentesPorCiclo?.[cicloOf(g)]) || COMP_PRESETS).map((c) => ({ ...c }));
 
@@ -112,7 +113,7 @@ function defaultState() {
     groups: [g],
     reminders: [], // {id, text, date, done}
     lastBackup: null,
-    ui: { groupId: g.id, bim: 1, view: "grades" },
+    ui: { groupId: g.id, bim: 1, view: "grades", ciclo: 1 },
     savedAt: null,
   };
 }
@@ -160,6 +161,7 @@ function migrate(d) {
     });
   }
   if (s.exemptMark === undefined) s.exemptMark = 90;
+  if (!d.ui?.ciclo) { const cg = s.groups.find((x) => x.id === s.ui.groupId); s.ui.ciclo = (cg && (cg.grade ? (cg.grade <= 3 ? 1 : 2) : cg.ciclo)) || 1; }
   if (!s.mepSeen) { s.mepSeen = BUILTIN_RULES.version; s.mepSeenSig = mepSig(BUILTIN_RULES); }
   s.groups.forEach((g) => { if (g.followMep === undefined) g.followMep = presetSig(g.components) === presetSig(presetFor(g)); });
   if (!Array.isArray(s.periods)) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
@@ -620,8 +622,10 @@ function renderChrome() {
   $("#calStatus").textContent = calendarStatus().text;
   const gs = $("#groupSelect");
   const opt = (g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}${g.grade ? ` · ${g.grade}°` : ""}</option>`;
-  gs.innerHTML = [[1, "Primer ciclo (1° a 3°)"], [2, "Segundo ciclo (4° a 6°)"], [null, "Sin grado"]]
-    .map(([k, lab]) => { const list = S.groups.filter((g) => cicloOf(g) === k); return list.length ? `<optgroup label="${lab}">${list.map(opt).join("")}</optgroup>` : ""; }).join("");
+  const mine = S.groups.filter((g) => cicloOf(g) === S.ui.ciclo);
+  const loose = S.groups.filter((g) => !cicloOf(g));
+  gs.innerHTML = (mine.length ? mine.map(opt).join("") : `<option value="">(sin grupos)</option>`) + (loose.length ? `<optgroup label="Sin ciclo">${loose.map(opt).join("")}</optgroup>` : "");
+  $("#cicloTabs").innerHTML = [1, 2].map((c) => `<button class="ciclo-b ${S.ui.ciclo === c ? "on" : ""}" data-ciclo="${c}">${CICLO_NAME[c]}<small>${GRADES_OF[c].map((n) => n + "°").join(" ")}</small></button>`).join("");
   const tabs = [];
   for (let b = 1; b <= S.bimestres; b++) tabs.push(`<button class="bim ${S.ui.bim === b ? "active" : ""}" data-bim="${b}">${perName(b)}</button>`);
   tabs.push(`<button class="bim anual ${S.ui.bim === 0 ? "active" : ""}" data-bim="0">⭐ Resumen anual</button>`);
@@ -634,7 +638,10 @@ function render() {
   renderChrome();
   const v = $("#view");
   const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders, fees: viewFees, attendance: viewAttendance };
-  v.innerHTML = (views[S.ui.view] || viewGrades)();
+  const cur = G();
+  v.innerHTML = cicloOf(cur) && cicloOf(cur) !== S.ui.ciclo
+    ? emptyCard("pose-teacher", `Todavía no tenés grupos de ${CICLO_NAME[S.ui.ciclo].toLowerCase()} (${GRADES_OF[S.ui.ciclo].map((n) => n + "°").join(", ")}).`, `<button class="btn" data-act="new-group" data-ciclo="${S.ui.ciclo}">＋ Crear grupo de ${CICLO_NAME[S.ui.ciclo].toLowerCase()}</button>`)
+    : (views[S.ui.view] || viewGrades)();
   afterRender();
 }
 
@@ -644,7 +651,15 @@ function afterRender() {
 }
 
 function initApp() {
-  $("#groupSelect").onchange = (e) => { S.ui.groupId = e.target.value; save(); render(); Sounds.play("pop"); };
+  $("#groupSelect").onchange = (e) => { if (!e.target.value) return; S.ui.groupId = e.target.value; save(); render(); Sounds.play("pop"); };
+  $("#cicloTabs").onclick = (e) => {
+    const b = e.target.closest("[data-ciclo]"); if (!b) return;
+    S.ui.ciclo = Number(b.dataset.ciclo);
+    const first = S.groups.find((g) => cicloOf(g) === S.ui.ciclo);
+    if (first) S.ui.groupId = first.id;
+    save(); render(); Sounds.play("pop");
+    if (!first) groupModal(S.ui.ciclo);
+  };
   $("#btnNewGroup").onclick = () => groupModal();
   $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "Silvia está de vuelta" : "Silvia se fue a descansar 😴", "pop"); };
   $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
@@ -827,19 +842,28 @@ function viewAnnual() {
   </div>`;
 }
 
-function groupModal() {
+function groupModal(ciclo) {
+  ciclo = ciclo || S.ui.ciclo || 1;
+  const gradeOpts = (c) => GRADES_OF[c].map((n) => `<option value="${n}">${n}° grado</option>`).join("");
   openModal(`<h2>Nuevo grupo</h2>
-    <label class="field">Nombre del grupo<input id="gName" placeholder="ej. 6-1, Sección B…"></label>
-    <label class="field">¿Qué grado da en este grupo?<select id="gGrade">${gradeOptions(null)}</select></label>
-    <p class="hint">Si es 6° grado, la prueba nacional cuenta en la nota final.</p>
+    <label class="field">Nombre del grupo<input id="gName" autocomplete="off" placeholder="ej. 6-1, Sección B…"></label>
+    <div class="row">
+      <label class="field" style="flex:1">Ciclo<select id="gCiclo">${[1, 2].map((c) => `<option value="${c}" ${c === ciclo ? "selected" : ""}>${CICLO_LONG[c]}</option>`).join("")}</select></label>
+      <label class="field">Grado<select id="gGrade">${gradeOpts(ciclo)}</select></label>
+    </div>
+    <p class="hint" id="gHint"></p>
     <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Crear</button></div>`, (c) => {
+    const hint = () => { const gr = num($("#gGrade").value); $("#gHint").textContent = gr === 6 ? "En 6° grado la prueba nacional cuenta en la nota final." : `Usa los porcentajes del MEP del ${CICLO_NAME[num($("#gCiclo").value)].toLowerCase()}.`; };
+    $("#gCiclo", c).onchange = () => { $("#gGrade").innerHTML = gradeOpts(num($("#gCiclo").value)); hint(); };
+    $("#gGrade", c).onchange = hint; hint();
     const ok = () => {
-      const name = $("#gName").value.trim(); if (!name) return;
-      const g = newGroup(name); g.grade = num($("#gGrade").value); syncGroupToRules(g);
-      S.groups.push(g); S.ui.groupId = g.id; closeModal(); save(); render(); toast(`Grupo “${name}” creado ✨`);
+      const name = $("#gName").value.trim();
+      if (!name) { $("#gName").focus(); return toast("Escribí el nombre del grupo", "oops"); }
+      const g = newGroup(name); g.grade = num($("#gGrade").value); g.ciclo = cicloOf(g); syncGroupToRules(g);
+      S.groups.push(g); S.ui.groupId = g.id; S.ui.ciclo = g.ciclo; closeModal(); save(); render(); toast(`Grupo “${name}” creado ✨`);
     };
     $("#mOk", c).onclick = ok;
-    $("#gName", c).onkeydown = (e) => e.key === "Enter" && ok();
+    $("#gName", c).addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
   });
 }
 
@@ -1354,7 +1378,7 @@ function viewSetup() {
             <select data-act="set-bims">${[1, 2, 3, 4].map((n) => `<option ${n === S.bimestres ? "selected" : ""}>${n}</option>`).join("")}</select></label>
           <label class="field">Nota para aprobar<input type="number" data-act="set-pass" value="${S.passMark}" style="width:90px"></label>
         </div>
-        <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${perLow(i + 1)}</b></td>
+        <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${perName(i + 1)}</b></td>
           <td>del <input type="date" data-act="set-period" data-i="${i}" data-k="start" value="${p.start}"></td>
           <td>al <input type="date" data-act="set-period" data-i="${i}" data-k="end" value="${p.end}"></td></tr>`).join("")}</tbody></table>
         <p class="hint">Calendario MEP ${esc(RULES.cursoLectivo)}: ${RULES.periodos.map((p, i) => `${perLow(i + 1)} del ${esc(p.start)} al ${esc(p.end)}`).join(", ")}.</p>
@@ -1453,6 +1477,7 @@ function onViewClick(e) {
   const act = el.dataset.act;
   const g = G();
   const fn = {
+    "new-group"() { groupModal(Number(el.dataset.ciclo)); },
     goto() { e.preventDefault(); S.ui.view = el.dataset.view; save(); render(); },
     "add-activity"() { activityModal(null, el.dataset.comp); },
     "edit-activity"() { activityModal(g.activities.find((a) => a.id === el.dataset.id)); },
@@ -1663,7 +1688,7 @@ function onViewChange(e) {
   else if (act === "set-bims") { S.bimestres = +el.value; fitPeriods(S); if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
   else if (act === "set-period") { S.periods[+el.dataset.i][el.dataset.k] = el.value; save(); renderChrome(); }
   else if (act === "set-grade") {
-    const before = cicloOf(g); g.grade = num(el.value);
+    const before = cicloOf(g); g.grade = num(el.value); g.ciclo = cicloOf(g) || g.ciclo; if (g.ciclo) S.ui.ciclo = g.ciclo;
     if (g.followMep !== false && before !== cicloOf(g)) syncGroupToRules(g);
     save(); render(); toast(isSixth(g) ? "6° grado: se agregó la prueba nacional 🎓" : `Grado guardado`); }
   else if (act === "nat-name") { g.nat.name = el.value.trim() || "Prueba nacional"; save(); }
@@ -1705,7 +1730,7 @@ function promptModal(title, label, value, cb) {
     <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Listo</button></div>`, (c) => {
     const ok = () => { const v = $("#mIn").value.trim(); closeModal(); cb(v); };
     $("#mOk", c).onclick = ok;
-    $("#mIn", c).onkeydown = (e) => e.key === "Enter" && ok();
+    $("#mIn", c).addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
   });
 }
 function confirmModal(msg, cb) {
@@ -1754,7 +1779,7 @@ function activityModal(a, compKey) {
       closeModal(); save(); render(); toast(isNew ? "Agregada 📌" : "Actualizada");
     };
     $("#mOk", cEl).onclick = ok;
-    $("#aName", cEl).onkeydown = (e) => e.key === "Enter" && ok();
+    $("#aName", cEl).addEventListener("keydown", (e) => { if (e.key === "Enter") ok(); });
   });
 }
 

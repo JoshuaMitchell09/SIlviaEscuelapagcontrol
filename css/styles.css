@@ -692,3 +692,15 @@ body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
 .strip{grid-template-columns:minmax(0,1fr)}
 .cal{grid-template-columns:repeat(7,minmax(0,1fr))}
 .att-grid>*{min-width:0}
+
+/* ===== selector de ciclo ===== */
+.ciclo-tabs{display:flex;border:3px solid var(--ink);border-radius:12px;overflow:hidden;box-shadow:2px 2px 0 var(--ink)}
+.ciclo-b{font-family:var(--hand);font-size:16px;background:#fff;border:none;padding:4px 12px;cursor:pointer;display:flex;flex-direction:column;align-items:center;line-height:1.1}
+.ciclo-b+.ciclo-b{border-left:3px solid var(--ink)}
+.ciclo-b small{font-size:12px;color:#666}
+.ciclo-b.on{background:var(--yellow)}
+@media (max-width:760px){
+  .top-controls{flex-wrap:wrap}
+  .ciclo-tabs{width:100%}
+  .ciclo-b{flex:1;font-size:15px;padding:4px 6px}
+}
