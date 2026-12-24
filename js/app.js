@@ -36,6 +36,10 @@ const fmt = (n, d = 2) => (n === null || n === undefined ? "—" : round(n, d).t
 const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
 const daysBetween = (a, b) => Math.round((new Date(b + "T12:00") - new Date(a + "T12:00")) / 86400000);
 const sortByName = (a, b) => a.name.localeCompare(b.name, "es", { sensitivity: "base" });
+const PER_ORD = ["Primer", "Segundo", "Tercer", "Cuarto", "Quinto"];
+const perName = (b) => `${PER_ORD[b - 1] || b + "°"} periodo`;
+const perLow = (b) => perName(b).toLowerCase();
+const perShort = (b) => `${["I", "II", "III", "IV", "V"][b - 1] || b} per.`;
 const normName = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase().replace(/\s+/g, " ");
 
 function toast(msg, sound = "ok") {
@@ -77,11 +81,19 @@ const BUILTIN_RULES = {
   version: "2026-12-23", ultimaRevision: "2026-12-23", cursoLectivo: 2027,
   reglamento: "Reglamento de Evaluación de los Aprendizajes y de la Conducta, Decreto Ejecutivo 45509-MEP",
   periodos: DEFAULT_PERIODS, componentesPrimaria: COMP_PRESETS,
+  componentesPorCiclo: { 1: COMP_PRESETS, 2: COMP_PRESETS }, // Primer ciclo (1°-3°) y Segundo ciclo (4°-6°)
   pruebaNacional6: { name: "Prueba nacional", peso: 40 }, eximir: { nota: 90, articulo: "Artículo 49" },
   notaMinima: null, pendienteConfirmar: [], novedades: [], fuentes: [],
 };
 let RULES = BUILTIN_RULES;
-const mepSig = (r) => ({ comp: presetSig(r.componentesPrimaria), per: JSON.stringify(r.periodos), p6: r.pruebaNacional6?.peso, ex: r.eximir?.nota, min: r.notaMinima ?? null });
+const mepSig = (r) => ({ comp: [1, 2].map((k) => presetSig(r.componentesPorCiclo?.[k] || r.componentesPrimaria)).join("||"), per: JSON.stringify(r.periodos), p6: r.pruebaNacional6?.peso, ex: r.eximir?.nota, min: r.notaMinima ?? null });
+
+const cicloOf = (g) => (!g.grade ? null : Number(g.grade) <= 3 ? 1 : 2);
+const CICLO_NAME = { 1: "Primer ciclo", 2: "Segundo ciclo" };
+const CICLO_LONG = { 1: "Primer ciclo (1°, 2° y 3° grado)", 2: "Segundo ciclo (4°, 5° y 6° grado)" };
+const gradeLabel = (g) => (g.grade ? `${g.grade}° grado · ${CICLO_NAME[cicloOf(g)]}` : "grado sin elegir");
+/** Porcentajes del MEP que le tocan a un grupo según su ciclo. */
+const presetFor = (g) => ((cicloOf(g) && RULES.componentesPorCiclo?.[cicloOf(g)]) || COMP_PRESETS).map((c) => ({ ...c }));
 
 function defaultState() {
   const g = newGroup("Grupo 1");
@@ -104,14 +116,20 @@ function defaultState() {
 }
 
 let S = load();
-// al abrir, ir directo al bimestre en el que estamos
+// al abrir, ir directo al periodo en el que estamos
 { const cs = calendarStatus(); if (cs.phase === "in" || cs.phase === "break") S.ui.bim = cs.bim; }
 
+let loadFailed = false;
 function load() {
+  let raw = null;
   try {
-    const raw = localStorage.getItem(STORE_KEY);
+    raw = localStorage.getItem(STORE_KEY);
     if (raw) return migrate(JSON.parse(raw));
-  } catch (e) { console.warn(e); }
+  } catch (e) {
+    console.error(e);
+    // nunca perder datos: se guarda una copia aparte y no se sobrescribe
+    if (raw) { try { localStorage.setItem("silvia-respaldo-error-" + Date.now(), raw); } catch (_) {} loadFailed = true; }
+  }
   return defaultState();
 }
 
@@ -126,7 +144,7 @@ function migrate(d) {
     g.students.forEach((st) => { st.exempt ||= {}; });
     if (g.grade === undefined) g.grade = null;
   });
-  if ((d.version || 1) < 2) { // curso 2027: 2 bimestres
+  if ((d.version || 1) < 2) { // curso 2027: 2 periodos
     s.version = 2; s.bimestres = 2; s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
   }
   if ((d.version || 1) < 3) { // reglamento 45509-MEP y calendario oficial 2027
@@ -141,7 +159,7 @@ function migrate(d) {
   }
   if (s.exemptMark === undefined) s.exemptMark = 90;
   if (!s.mepSeen) { s.mepSeen = BUILTIN_RULES.version; s.mepSeenSig = mepSig(BUILTIN_RULES); }
-  s.groups.forEach((g) => { if (g.followMep === undefined) g.followMep = presetSig(g.components) === presetSig(COMP_PRESETS); });
+  s.groups.forEach((g) => { if (g.followMep === undefined) g.followMep = presetSig(g.components) === presetSig(presetFor(g)); });
   if (!Array.isArray(s.periods)) s.periods = DEFAULT_PERIODS.map((p) => ({ ...p }));
   fitPeriods(s);
   if (s.ui.bim > s.bimestres) s.ui.bim = 1;
@@ -150,7 +168,7 @@ function migrate(d) {
   return s;
 }
 
-/** Asegura que haya una fecha de inicio/fin por cada bimestre. */
+/** Asegura que haya una fecha de inicio/fin por cada periodo. */
 function fitPeriods(s) {
   while (s.periods.length < s.bimestres) s.periods.push({ start: "", end: "" });
   s.periods.length = s.bimestres;
@@ -167,11 +185,11 @@ function calendarStatus(t = today()) {
     const p = ps[i];
     if (p.start && p.end && t >= p.start && t <= p.end) {
       const left = daysBetween(t, p.end);
-      return { phase: "in", bim: i + 1, days: left, text: `${i + 1}° bimestre · faltan ${left} día${left === 1 ? "" : "s"} para cerrarlo (${longDate(p.end)})` };
+      return { phase: "in", bim: i + 1, days: left, text: `${perLow(i + 1)} · faltan ${left} día${left === 1 ? "" : "s"} para cerrarlo (${longDate(p.end)})` };
     }
   }
   const next = ps.findIndex((p) => p.start && t < p.start);
-  if (next > 0) return { phase: "break", bim: next + 1, days: daysBetween(t, ps[next].start), text: `Vacaciones 🌴 · el ${next + 1}° bimestre empieza en ${daysBetween(t, ps[next].start)} días` };
+  if (next > 0) return { phase: "break", bim: next + 1, days: daysBetween(t, ps[next].start), text: `Vacaciones 🌴 · el ${perLow(next + 1)} empieza en ${daysBetween(t, ps[next].start)} días` };
   return { phase: "unknown", bim: 1, text: "" };
 }
 
@@ -179,6 +197,7 @@ let fileHandle = null; // archivo .txt vinculado (Chrome/Edge)
 let saveTimer = null;
 
 function save() {
+  if (loadFailed) { $("#saveStatus").textContent = "⚠️ no se guardó: hubo un problema al abrir tus datos (están respaldados)"; return; }
   S.savedAt = new Date().toISOString();
   localStorage.setItem(STORE_KEY, JSON.stringify(S));
   const st = $("#saveStatus");
@@ -211,7 +230,7 @@ const isEx = (v) => typeof v === "string" && /^\s*e(x|ximid[oa])?\s*$/i.test(v);
 const money = (n) => "₡" + (Number(n) || 0).toLocaleString("es-CR", { maximumFractionDigits: 0 });
 const stById = (g, id) => g.students.find((s) => s.id === id);
 
-/** ¿Está eximido el estudiante de todo un rubro en un bimestre? (marcado, o todas sus actividades con E) */
+/** ¿Está eximido el estudiante de todo un rubro en un periodo? (marcado, o todas sus actividades con E) */
 function compExempt(g, studentId, bim, compKey) {
   const st = stById(g, studentId);
   if (st?.exempt?.[`${bim}:${compKey}`]) return true;
@@ -219,22 +238,57 @@ function compExempt(g, studentId, bim, compKey) {
   return acts.length > 0 && acts.every((a) => isEx(g.scores[a.id]?.[studentId]));
 }
 const natExempt = (g, studentId) => !!stById(g, studentId)?.exempt?.nat || isEx(g.natScores[studentId]);
-/** Porcentaje logrado (0–100) en un componente para un estudiante en un bimestre. null si no hay notas. */
-function compPercent(g, studentId, bim, compKey) {
-  let got = 0, max = 0, any = false;
-  for (const a of g.activities) {
-    if (a.bim !== bim || a.comp !== compKey) continue;
+/** Porcentaje logrado (0–100) en un componente para un estudiante en un periodo. null si no hay notas. */
+const isRubric = (a) => a.type === "rubrica";
+const RUBRIC = { 0: "No entregó", 1: "Inicial", 2: "Intermedio", 3: "Avanzado" };
+
+/** Porcentaje logrado (0–100) en un rubro para un estudiante en un periodo. null si no hay notas.
+ *  - Pruebas con "valor" (%): cada prueba pesa según su valor (ej. Prueba 1 = 20%, Prueba 2 = 15%).
+ *  - Lo demás: puntos obtenidos ÷ puntos posibles (las tareas con rúbrica valen 3 puntos: 1 Inicial, 2 Intermedio, 3 Avanzado).
+ *  excludeId: deja fuera una actividad (se usa para la regla de eximición). */
+function compPercent(g, studentId, bim, compKey, excludeId) {
+  const acts = g.activities.filter((a) => a.bim === bim && a.comp === compKey && a.id !== excludeId);
+  const byValor = acts.some((a) => Number(a.valor) > 0);
+  let top = 0, den = 0, any = false;
+  for (const a of acts) {
     const raw = g.scores[a.id]?.[studentId];
     if (isEx(raw)) continue; // actividad eximida: no cuenta
     const v = num(raw);
     if (v === null) continue;
-    any = true; got += v; max += Number(a.max) || 0;
+    const max = Number(a.max) || 0;
+    if (max <= 0) continue;
+    any = true;
+    if (byValor) { const w = Number(a.valor) || 0; top += (v / max) * w; den += w; }
+    else { top += v; den += max; }
   }
-  if (!any || max <= 0) return null;
-  return (got / max) * 100;
+  if (!any || den <= 0) return null;
+  return (top / den) * 100;
 }
 
-/** Nota del bimestre: suma de los aportes (porcentaje × peso).
+/** Puntos de rúbrica acumulados (ej. 6 de 9) en un rubro de tareas. */
+function rubricPts(g, studentId, bim, compKey) {
+  let got = 0, max = 0;
+  for (const a of g.activities) {
+    if (a.bim !== bim || a.comp !== compKey || !isRubric(a)) continue;
+    const raw = g.scores[a.id]?.[studentId];
+    if (isEx(raw)) continue;
+    const v = num(raw); if (v === null) continue;
+    got += v; max += 3;
+  }
+  return { got, max };
+}
+
+/** Texto pequeño debajo de una nota: en pruebas, la nota (0-100) y el % obtenido; en rúbrica, el nivel. */
+function cellNote(a, raw) {
+  if (isEx(raw)) return "eximido";
+  const v = num(raw);
+  if (v === null) return "";
+  if (isRubric(a)) return RUBRIC[v] || "";
+  if (Number(a.valor) > 0 && Number(a.max) > 0) return `nota ${fmt((v / a.max) * 100, 0)} · ${fmt((v / a.max) * a.valor, 1)}%`;
+  return "";
+}
+
+/** Nota del periodo: suma de los aportes (porcentaje × peso).
  *  Si el estudiante está eximido de un rubro, ese peso se reparte entre los demás rubros. */
 function bimGrade(g, studentId, bim) {
   let total = 0, any = false, exW = 0;
@@ -243,7 +297,20 @@ function bimGrade(g, studentId, bim) {
     const w = Number(c.weight) || 0;
     if (compExempt(g, studentId, bim, c.key)) { parts[c.key] = { percent: null, aporte: null, exempt: true }; exW += w; continue; }
     const p = compPercent(g, studentId, bim, c.key);
-    const aporte = p === null ? null : (p * w) / 100;
+    let aporte = p === null ? null : (p * w) / 100;
+    // Rubros con valor por actividad (pruebas): se suma lo ganado hasta ahora (ej. 18% de la Prueba 1),
+    // y el valor de una prueba eximida se reparte entre las demás.
+    const valued = g.activities.filter((a) => a.bim === bim && a.comp === c.key && Number(a.valor) > 0);
+    if (valued.length && p !== null) {
+      let acc = 0, exV = 0;
+      for (const a of valued) {
+        const raw = g.scores[a.id]?.[studentId];
+        if (isEx(raw)) { exV += Number(a.valor); continue; }
+        const v = num(raw);
+        if (v !== null && Number(a.max) > 0) acc += (v / a.max) * a.valor;
+      }
+      aporte = acc * (w > exV && exV > 0 ? w / (w - exV) : 1);
+    }
     parts[c.key] = { percent: p, aporte };
     if (aporte !== null) { any = true; total += aporte; }
   }
@@ -253,9 +320,8 @@ function bimGrade(g, studentId, bim) {
 }
 
 const isSixth = (g) => Number(g.grade) === 6;
-const gradeLabel = (g) => (g.grade ? `${g.grade}° grado` : "grado sin elegir");
 
-/** Nota final del año. En 6° grado se combina el promedio de bimestres con la prueba nacional. */
+/** Nota final del año. En 6° grado se combina el promedio de periodos con la prueba nacional. */
 function finalGrade(g, studentId) {
   const avg = yearGrade(g, studentId);
   if (!isSixth(g) || !(Number(g.nat.weight) > 0)) return { avg, prueba: null, final: avg, pending: false };
@@ -409,7 +475,7 @@ function getReminders() {
   const cs = calendarStatus();
   const bim = cs.phase === "in" || cs.phase === "break" ? cs.bim : S.ui.bim || 1;
   if (cs.phase === "before" && cs.days <= 30) out.push({ pri: 1, text: `🎒 ${cs.text}. ¡A preparar listas y grupos!`, go: { view: "students" } });
-  if (cs.phase === "in" && cs.days <= 10) out.push({ pri: 0, text: `⏳ Faltan ${cs.days} días para cerrar el ${cs.bim}° bimestre. ¡Revisá que estén todas las notas!`, go: { view: "grades", bim: cs.bim } });
+  if (cs.phase === "in" && cs.days <= 10) out.push({ pri: 0, text: `⏳ Faltan ${cs.days} días para cerrar el ${perLow(cs.bim)}. ¡Revisá que estén todas las notas!`, go: { view: "grades", bim: cs.bim } });
   for (const g of S.groups) {
     if (!g.grade) out.push({ pri: 1, text: `🎒 Elegí qué grado da en el grupo ${g.name} (si es 6°, cuenta la prueba nacional).`, go: { view: "setup", groupId: g.id } });
     if (isSixth(g) && g.students.length && (bim === S.bimestres || cs.phase === "after")) {
@@ -421,11 +487,11 @@ function getReminders() {
     if (total !== 100) out.push({ pri: 1, text: `⚖️ Los porcentajes de ${g.name} suman ${fmt(total)}%, no 100%.`, go: { view: "setup", groupId: g.id } });
     for (const a of g.activities.filter((a) => a.bim === bim)) {
       const missing = g.students.filter((s) => num(g.scores[a.id]?.[s.id]) === null).length;
-      if (missing) out.push({ pri: 1, text: `✏️ Faltan ${missing} nota${missing > 1 ? "s" : ""} en “${a.name}” (${g.name}, ${bim}° bim.).`, go: { view: "grades", groupId: g.id, bim } });
+      if (missing) out.push({ pri: 1, text: `✏️ Faltan ${missing} nota${missing > 1 ? "s" : ""} en “${a.name}” (${g.name}, ${perShort(bim)}).`, go: { view: "grades", groupId: g.id, bim } });
     }
     for (const c of g.components) {
       if (Number(c.weight) > 0 && !g.activities.some((a) => a.bim === bim && a.comp === c.key))
-        out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${bim}° bimestre de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
+        out.push({ pri: 3, text: `📌 Todavía no hay actividades de ${c.name} en el ${perLow(bim)} de ${g.name}.`, go: { view: "grades", groupId: g.id, bim } });
     }
   }
   for (const g of S.groups) {
@@ -482,7 +548,7 @@ function viewReminders() {
     </div>
     <div class="panel box">
       <h2>🔎 Lo que falta (automático)</h2>
-      <p class="hint">Revisa notas vacías, porcentajes, respaldos y la bitácora del ${S.ui.bim || 1}° bimestre.</p>
+      <p class="hint">Revisa notas vacías, porcentajes, respaldos y la bitácora del ${perLow(S.ui.bim || 1)}.</p>
       ${auto.length ? `<ul class="rem-list">${auto.map((r, i) => `<li><span class="rt">${esc(r.text)}</span>
         <button class="btn small white" data-act="go-auto" data-i="${i}">Ir ➜</button></li>`).join("")}</ul>`
         : `<div class="empty"><div class="avatar pose-beach"></div><p>¡Todo al día! A disfrutar 🌴</p></div>`}
@@ -498,15 +564,17 @@ function updateRemCount() {
 }
 
 /* =====================================================================
-   APP: barra, bimestres, pestañas
+   APP: barra, periodos, pestañas
    ===================================================================== */
 function renderChrome() {
   $("#yearLabel").textContent = S.year;
   $("#calStatus").textContent = calendarStatus().text;
   const gs = $("#groupSelect");
-  gs.innerHTML = S.groups.map((g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}${g.grade ? ` · ${g.grade}°` : ""}</option>`).join("");
+  const opt = (g) => `<option value="${g.id}" ${g.id === S.ui.groupId ? "selected" : ""}>${esc(g.name)}${g.grade ? ` · ${g.grade}°` : ""}</option>`;
+  gs.innerHTML = [[1, "Primer ciclo (1° a 3°)"], [2, "Segundo ciclo (4° a 6°)"], [null, "Sin grado"]]
+    .map(([k, lab]) => { const list = S.groups.filter((g) => cicloOf(g) === k); return list.length ? `<optgroup label="${lab}">${list.map(opt).join("")}</optgroup>` : ""; }).join("");
   const tabs = [];
-  for (let b = 1; b <= S.bimestres; b++) tabs.push(`<button class="bim ${S.ui.bim === b ? "active" : ""}" data-bim="${b}">${b}° Bimestre</button>`);
+  for (let b = 1; b <= S.bimestres; b++) tabs.push(`<button class="bim ${S.ui.bim === b ? "active" : ""}" data-bim="${b}">${perName(b)}</button>`);
   tabs.push(`<button class="bim anual ${S.ui.bim === 0 ? "active" : ""}" data-bim="0">⭐ Resumen anual</button>`);
   $("#bimTabs").innerHTML = tabs.join("");
   $$(".tab").forEach((t) => t.classList.toggle("active", t.dataset.view === S.ui.view));
@@ -567,16 +635,18 @@ function viewGrades() {
   let h2 = `<tr>`;
   for (const c of comps) {
     const acts = actsBy[c.key];
-    const span = acts.length + 2; // actividades + botón + %
-    h1 += `<th class="comp ${compClass(c.key)}" colspan="${span}">${esc(c.name)} · ${fmt(c.weight)}%</th>`;
+    const hasRub = acts.some(isRubric);
+    const span = acts.length + 1 + (hasRub ? 3 : 2); // actividades + botón + resumen
+    h1 += `<th class="comp blk ${compClass(c.key)}" colspan="${span}">${esc(c.name)} · ${fmt(c.weight)}%</th>`;
     for (const a of acts) {
-      h2 += `<th class="act-h ${compClass(c.key)}"><div>${esc(a.name)}</div><div class="mx">/${fmt(a.max)} pts</div>
+      h2 += `<th class="act-h ${compClass(c.key)}"><div>${esc(a.name)}</div><div class="mx">${isRubric(a) ? "rúbrica 1-3" : Number(a.valor) > 0 ? `${fmt(a.max)} pts · vale ${fmt(a.valor)}%` : `/${fmt(a.max)} pts`}</div>
         <button class="x-btn" data-act="edit-activity" data-id="${a.id}" title="Editar">✏️</button><button class="x-btn" data-act="del-activity" data-id="${a.id}" title="Borrar">🗑️</button></th>`;
     }
-    h2 += `<th class="act-h"><button class="btn small" data-act="add-activity" data-comp="${c.key}" title="Agregar ${esc(c.name)}">＋</button></th>`;
-    h2 += `<th class="act-h">% logrado<br><span class="mx">aporte</span></th>`;
+    h2 += `<th class="act-h addcol"><button class="btn small" data-act="add-activity" data-comp="${c.key}" title="Agregar ${esc(c.name)}">＋</button></th>`;
+    if (hasRub) h2 += `<th class="act-h sumh">Puntos</th>`;
+    h2 += `<th class="act-h sumh">Nota</th><th class="act-h sumh pcth">%<br><span class="mx">de ${fmt(c.weight)}%</span></th>`;
   }
-  h1 += `<th rowspan="2" class="comp" style="background:#e6dcff">Nota<br>${bim}° bim.</th></tr>`;
+  h1 += `<th rowspan="2" class="comp" style="background:#e6dcff">Nota<br>${perShort(bim)}</th></tr>`;
   h2 += `</tr>`;
 
   const rows = students.map((s) => {
@@ -587,22 +657,34 @@ function viewGrades() {
       for (const a of actsBy[c.key]) {
         const v = g.scores[a.id]?.[s.id];
         r += flagged ? `<td class="ex-cell" title="Eximido de ${esc(c.name)}">EX</td>`
-          : `<td><input class="score ${isEx(v) ? "ex" : ""}" inputmode="text" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}"></td>`;
+          : isRubric(a)
+            ? `<td><select class="score rub ${isEx(v) ? "ex" : ""}" data-aid="${a.id}" data-sid="${s.id}" data-max="3">${["", "3", "2", "1", "0", "E"].map((o) => `<option value="${o}" ${String(v ?? "") === o ? "selected" : ""}>${o === "" ? "—" : o === "E" ? "E · Eximido" : `${o} · ${RUBRIC[o]}`}</option>`).join("")}</select></td>`
+            : `<td><input class="score ${isEx(v) ? "ex" : ""}" inputmode="text" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}">${Number(a.valor) > 0 ? `<div class="cnote">${cellNote(a, v)}</div>` : ""}</td>`;
       }
-      r += `<td></td><td class="calc" data-calc="${c.key}">—</td>`;
+      r += `<td class="addcol"></td>`;
+      if (actsBy[c.key].some(isRubric)) r += `<td class="calc sumc" data-calc="${c.key}:pts">—</td>`;
+      r += `<td class="calc sumc" data-calc="${c.key}:nota">—</td><td class="calc sumc pct" data-calc="${c.key}:pct">—</td>`;
     }
     r += `<td class="final calc" data-calc="final">—</td></tr>`;
     return r;
   }).join("");
 
   const totalW = comps.reduce((a, c) => a + (Number(c.weight) || 0), 0);
+  // pruebas con valor: deben sumar el peso del rubro
+  const warns = comps.map((c) => {
+    const vs = actsBy[c.key].filter((a) => Number(a.valor) > 0);
+    if (!vs.length) return "";
+    const sum = vs.reduce((t, a) => t + Number(a.valor), 0);
+    return Math.abs(sum - Number(c.weight)) > 0.01 ? `<p class="total-bad">⚠️ Las actividades de ${esc(c.name)} de este periodo valen ${fmt(sum)}% y deberían sumar ${fmt(c.weight)}%. Ajustalo con ✏️.</p>` : "";
+  }).join("");
   return `
   <div class="strip">
     <div class="panel box hello">
       <div class="avatar mid pose-report"></div>
       <div>
-        <h2>${esc(g.name)} · ${bim}° Bimestre</h2>
+        <h2>${esc(g.name)} · ${perName(bim)}</h2>
         <div class="bubble">Agregá una actividad con <b>＋</b> en cada columna y escribí los puntos obtenidos. ¡La nota se calcula sola!</div>
+        ${warns}
         ${totalW !== 100 ? `<p class="total-bad">⚠️ Los porcentajes suman ${fmt(totalW)}%, no 100%. Revisalos en <a href="#" data-act="goto" data-view="setup">Porcentajes</a>.</p>` : ""}
       </div>
     </div>
@@ -622,10 +704,13 @@ function refreshCalcs() {
     const sid = tr.dataset.sid;
     const res = bimGrade(g, sid, bim);
     for (const c of g.components) {
-      const cell = $(`[data-calc="${c.key}"]`, tr);
-      if (!cell) continue;
       const p = res.parts[c.key];
-      cell.innerHTML = p.exempt ? `<span class="ex-badge">Eximido</span>` : p.percent === null ? "—" : `${fmt(p.percent, 1)}%<br><span class="mx">${fmt(p.aporte)} pts</span>`;
+      const set = (k, html) => { const el = $(`[data-calc="${c.key}:${k}"]`, tr); if (el) el.innerHTML = html; };
+      if (p.exempt) { set("pts", "—"); set("nota", '<span class="ex-badge">Eximido</span>'); set("pct", "—"); continue; }
+      const rp = rubricPts(g, sid, bim, c.key);
+      set("pts", rp.max ? `${fmt(rp.got)} de ${fmt(rp.max)}` : "—");
+      set("nota", p.percent === null ? "—" : fmt(p.percent, 1));
+      set("pct", p.aporte === null ? "—" : `${fmt(p.aporte, 1)}%`);
     }
     $(`[data-calc="final"]`, tr).innerHTML = pill(res.total);
   });
@@ -638,8 +723,8 @@ function viewAnnual() {
   const w = Number(g.nat.weight) || 0;
   const students = [...g.students].sort(sortByName);
   let head = `<tr><th class="name">Estudiante</th>`;
-  for (let b = 1; b <= S.bimestres; b++) head += `<th class="comp" style="background:var(--yellow)">${b}° Bim.</th>`;
-  head += `<th class="comp" style="background:#fff3c4">Promedio<br>bimestres${six ? ` (${fmt(100 - w)}%)` : ""}</th>`;
+  for (let b = 1; b <= S.bimestres; b++) head += `<th class="comp" style="background:var(--yellow)">${perShort(b)}</th>`;
+  head += `<th class="comp" style="background:#fff3c4">Promedio<br>periodos${six ? ` (${fmt(100 - w)}%)` : ""}</th>`;
   if (six) head += `<th class="comp" style="background:#ffc9a8">${esc(g.nat.name)}<br>(${fmt(w)}%)</th>`;
   head += `<th class="comp" style="background:#e6dcff">Nota final</th><th class="comp">Condición</th></tr>`;
   let aprob = 0, conNota = 0, suma = 0, pend = 0;
@@ -656,8 +741,8 @@ function viewAnnual() {
     return r;
   }).join("");
   const explain = six
-    ? `Grupo de <b>6° grado</b>: la nota final es ${fmt(100 - w)}% del promedio de los bimestres + ${fmt(w)}% de la ${esc(g.nat.name.toLowerCase())}. Escribí la nota de la prueba (0 a 100) en su columna.`
-    : g.grade ? `Grupo de <b>${g.grade}° grado</b>: no hay prueba nacional, la nota final es el promedio de los ${S.bimestres} bimestres.`
+    ? `Grupo de <b>6° grado</b>: la nota final es ${fmt(100 - w)}% del promedio de los periodos + ${fmt(w)}% de la ${esc(g.nat.name.toLowerCase())}. Escribí la nota de la prueba (0 a 100) en su columna.`
+    : g.grade ? `Grupo de <b>${g.grade}° grado</b>: no hay prueba nacional, la nota final es el promedio de los ${S.bimestres} periodos.`
     : `Elegí el grado de este grupo en <a href="#" data-act="goto" data-view="setup">Porcentajes</a>. Si es 6° grado, se agrega la prueba nacional a la nota final.`;
   return `
   <div class="strip">
@@ -687,7 +772,7 @@ function groupModal() {
     <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Crear</button></div>`, (c) => {
     const ok = () => {
       const name = $("#gName").value.trim(); if (!name) return;
-      const g = newGroup(name); g.grade = num($("#gGrade").value);
+      const g = newGroup(name); g.grade = num($("#gGrade").value); syncGroupToRules(g);
       S.groups.push(g); S.ui.groupId = g.id; closeModal(); save(); render(); toast(`Grupo “${name}” creado ✨`);
     };
     $("#mOk", c).onclick = ok;
@@ -696,7 +781,7 @@ function groupModal() {
 }
 
 const gradeOptions = (sel) => `<option value="" ${!sel ? "selected" : ""}>— elegir —</option>` +
-  [1, 2, 3, 4, 5, 6].map((n) => `<option value="${n}" ${Number(sel) === n ? "selected" : ""}>${n}° grado</option>`).join("");
+  [[1, [1, 2, 3]], [2, [4, 5, 6]]].map(([c, ns]) => `<optgroup label="${CICLO_NAME[c]}">${ns.map((n) => `<option value="${n}" ${Number(sel) === n ? "selected" : ""}>${n}° grado</option>`).join("")}</optgroup>`).join("");
 
 /* =====================================================================
    VISTA: ESTUDIANTES
@@ -727,7 +812,7 @@ function viewStudents() {
       <div class="panel box">
         <h3>🎓 Eximidos</h3>
         ${exemptSummary(g)}
-        <p class="hint">Tocá 🎓 junto a un estudiante para eximirlo de un rubro (por ejemplo Exámenes) en un bimestre${isSixth(g) ? " o de la prueba nacional" : ""}. Su peso se reparte entre los demás rubros.</p>
+        <p class="hint">Tocá 🎓 junto a un estudiante para eximirlo de un rubro (por ejemplo Exámenes) en un periodo${isSixth(g) ? " o de la prueba nacional" : ""}. Su peso se reparte entre los demás rubros.</p>
       </div>
       <div class="panel box">
         <h3>Grupo</h3>
@@ -745,7 +830,7 @@ function viewStudents() {
 function exemptLabel(g, key) {
   if (key === "nat") return g.nat.name;
   const [b, k] = key.split(":");
-  return `${compByKey(g, k)?.name || k} (${b}° bim.)`;
+  return `${compByKey(g, k)?.name || k} (${perShort(b)})`;
 }
 /** Artículo 49 (45509-MEP): exención de la última prueba del último periodo.
  *  Requisitos: al menos dos pruebas en el último periodo; nota >= exemptMark en los periodos anteriores;
@@ -761,21 +846,14 @@ function art49(g) {
     const why = [];
     for (let b = 1; b < last; b++) {
       const t = bimGrade(g, s.id, b).total;
-      if (t === null) why.push(`sin nota en el ${b}° bim.`);
-      else if (t < M) why.push(`${fmt(t)} en el ${b}° bim.`);
+      if (t === null) why.push(`sin nota en el ${perShort(b)}`);
+      else if (t < M) why.push(`${fmt(t)} en el ${perShort(b)}`);
     }
     for (const c of g.components) {
       if (!(Number(c.weight) > 0) || s.exempt?.[`${last}:${c.key}`]) continue;
-      let got = 0, max = 0, any = false;
-      for (const a of g.activities) {
-        if (a.bim !== last || a.comp !== c.key || (lastTest && a.id === lastTest.id)) continue;
-        const raw = g.scores[a.id]?.[s.id];
-        if (isEx(raw)) continue;
-        const v = num(raw); if (v === null) continue;
-        any = true; got += v; max += Number(a.max) || 0;
-      }
-      if (!any) why.push(`sin notas de ${c.name} en el ${last}° bim.`);
-      else if ((got / max) * 100 < M) why.push(`${fmt((got / max) * 100, 1)}% en ${c.name}`);
+      const pc = compPercent(g, s.id, last, c.key, lastTest?.id);
+      if (pc === null) why.push(`sin notas de ${c.name} en el ${perLow(last)}`);
+      else if (pc < M) why.push(`${fmt(pc, 1)}% en ${c.name}`);
     }
     const applied = lastTest ? isEx(g.scores[lastTest.id]?.[s.id]) : false;
     return { s, ok: !why.length, why, applied };
@@ -790,8 +868,8 @@ function art49Card(g) {
   const pend = ok.filter((x) => !x.applied).length;
   return `<div class="panel box">
     <h3>📋 Eximirse de la última prueba (art. 49)</h3>
-    <p class="hint">Se calcula solo: ${r.M} o más en el 1° bimestre y ${r.M} o más en cada rubro del ${S.bimestres}° bimestre, sin contar la última prueba. La conducta revisala aparte.</p>
-    ${!r.lastTest ? `<p class="total-bad">${r.tests === 0 ? "Todavía no hay pruebas" : "Hay solo 1 prueba"} en el ${S.bimestres}° bimestre. Creá la última prueba (con su fecha) para poder marcar a los eximidos.</p>` : `<p>Última prueba: <b>${esc(r.lastTest.name)}</b>${r.lastTest.date ? ` (${esc(r.lastTest.date)})` : ""}</p>`}
+    <p class="hint">Se calcula solo: ${r.M} o más en el primer periodo y ${r.M} o más en cada rubro del ${perLow(S.bimestres)}, sin contar la última prueba. La conducta revisala aparte.</p>
+    ${!r.lastTest ? `<p class="total-bad">${r.tests === 0 ? "Todavía no hay pruebas" : "Hay solo 1 prueba"} en el ${perLow(S.bimestres)}. Creá la última prueba (con su fecha) para poder marcar a los eximidos.</p>` : `<p>Última prueba: <b>${esc(r.lastTest.name)}</b>${r.lastTest.date ? ` (${esc(r.lastTest.date)})` : ""}</p>`}
     ${g.students.length ? `<ul class="rem-list">${r.rows.map((x) => `<li><span class="rt"><b>${esc(x.s.name)}</b>: ${x.applied ? "🎓 Eximido" : x.ok ? "✅ Cumple" : `<span class="hint">no cumple (${esc(x.why.slice(0, 2).join(", "))}${x.why.length > 2 ? "…" : ""})</span>`}</span></li>`).join("")}</ul>` : `<p class="hint">Primero agregá estudiantes.</p>`}
     ${r.lastTest && pend ? `<button class="btn" data-act="apply-art49">${pend === 1 ? "Eximir al estudiante que cumple" : `Eximir a los ${pend} que cumplen`}</button>` : ""}
   </div>`;
@@ -810,7 +888,7 @@ function exemptModal(s) {
   const comps = g.components.filter((c) => Number(c.weight) > 0);
   let boxes = "";
   for (let b = 1; b <= S.bimestres; b++) {
-    boxes += `<div><b>${b}° bimestre</b><div class="row">${comps.map((c) => `<label class="chk"><input type="checkbox" data-k="${b}:${c.key}" ${s.exempt?.[`${b}:${c.key}`] ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}</div></div>`;
+    boxes += `<div><b>${perLow(b)}</b><div class="row">${comps.map((c) => `<label class="chk"><input type="checkbox" data-k="${b}:${c.key}" ${s.exempt?.[`${b}:${c.key}`] ? "checked" : ""}> ${esc(c.name)}</label>`).join("")}</div></div>`;
   }
   if (isSixth(g)) boxes += `<div><b>6° grado</b><div class="row"><label class="chk"><input type="checkbox" data-k="nat" ${s.exempt?.nat ? "checked" : ""}> ${esc(g.nat.name)}</label></div></div>`;
   openModal(`<h2>🎓 Eximir a ${esc(s.name)}</h2>
@@ -946,10 +1024,11 @@ async function loadRules(manual = false) {
     if (!res.ok) throw new Error(res.status);
     const r = await res.json();
     if (!Array.isArray(r.componentesPrimaria) || !Array.isArray(r.periodos)) throw new Error("formato");
-    const sum = r.componentesPrimaria.reduce((t, c) => t + (Number(c.weight) || 0), 0);
-    if (Math.abs(sum - 100) > 0.01) throw new Error("pesos");
+    const lists = [r.componentesPrimaria, ...Object.values(r.componentesPorCiclo || {})];
+    if (lists.some((l) => !Array.isArray(l) || Math.abs(l.reduce((t, c) => t + (Number(c.weight) || 0), 0) - 100) > 0.01)) throw new Error("pesos");
     RULES = { ...BUILTIN_RULES, ...r };
     COMP_PRESETS = RULES.componentesPrimaria.map((c) => ({ ...c }));
+    if (!r.componentesPorCiclo) RULES.componentesPorCiclo = { 1: COMP_PRESETS, 2: COMP_PRESETS };
     if (Number(RULES.cursoLectivo) === Number(S.year)) DEFAULT_PERIODS = RULES.periodos.map((p) => ({ ...p }));
   } catch (e) {
     if (manual) toast("No se pudo revisar ahora (¿sin internet?)", "oops");
@@ -970,10 +1049,11 @@ let pendingReport = null;
  *  un rubro que el MEP quitó y tiene actividades → se queda con 0% (ya no cuenta) para no perder notas. */
 function syncGroupToRules(g) {
   const before = presetSig(g.components);
-  const newKeys = new Set(COMP_PRESETS.map((c) => c.key));
+  const PRE = presetFor(g);
+  const newKeys = new Set(PRE.map((c) => c.key));
   const oldKeys = new Set(g.components.map((c) => c.key));
   const removed = g.components.filter((c) => !newKeys.has(c.key));
-  const added = COMP_PRESETS.filter((c) => !oldKeys.has(c.key));
+  const added = PRE.filter((c) => !oldKeys.has(c.key));
   if (removed.length === 1 && added.length === 1) {
     // un rubro se reemplazó por otro: se pasan sus actividades y eximiciones
     const from = removed[0].key, to = added[0].key;
@@ -984,7 +1064,7 @@ function syncGroupToRules(g) {
     removed.length = 0;
   }
   const keepOld = removed.filter((c) => g.activities.some((a) => a.comp === c.key)).map((c) => ({ ...c, weight: 0, name: c.name.replace(/ \(ya no cuenta\)$/, "") + " (ya no cuenta)" }));
-  g.components = [...COMP_PRESETS.map((c) => ({ ...c })), ...keepOld];
+  g.components = [...PRE, ...keepOld];
   g.followMep = true;
   return before !== presetSig(g.components);
 }
@@ -1005,8 +1085,8 @@ function applyRules() {
   const changes = [], skipped = [];
   const now = mepSig(RULES);
   for (const g of S.groups) {
-    if (g.followMep === false) { if (presetSig(g.components) !== now.comp) skipped.push(g.name); continue; }
-    if (syncGroupToRules(g)) changes.push(`Porcentajes de ${g.name}: ${COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ")}.`);
+    if (g.followMep === false) { if (presetSig(g.components) !== presetSig(presetFor(g))) skipped.push(g.name); continue; }
+    if (syncGroupToRules(g)) changes.push(`Porcentajes de ${g.name}${cicloOf(g) ? ` (${CICLO_NAME[cicloOf(g)].toLowerCase()})` : ""}: ${presetFor(g).map((c) => `${c.name} ${c.weight}%`).join(", ")}.`);
   }
   if (Number(RULES.cursoLectivo) === Number(S.year) && JSON.stringify(S.periods) !== now.per) {
     const used = Math.max(0, ...S.groups.flatMap((g) => g.activities.map((a) => a.bim)));
@@ -1014,7 +1094,7 @@ function applyRules() {
     S.bimestres = Math.max(S.periods.length, used);
     fitPeriods(S);
     if (S.ui.bim > S.bimestres) S.ui.bim = 1;
-    changes.push(`Fechas de los periodos: ${RULES.periodos.map((p, i) => `${i + 1}° del ${p.start} al ${p.end}`).join("; ")}.`);
+    changes.push(`Fechas de los periodos: ${RULES.periodos.map((p, i) => `${perLow(i + 1)} del ${p.start} al ${p.end}`).join("; ")}.`);
   }
   if (now.p6 != null) for (const g of S.groups.filter((x) => isSixth(x) && Number(x.nat.weight) !== Number(now.p6))) {
     g.nat.weight = Number(now.p6); changes.push(`Prueba nacional de 6° en ${g.name}: ${now.p6}% de la nota final.`);
@@ -1040,7 +1120,7 @@ function showRulesReport() {
   const r = pendingReport; pendingReport = null;
   if (!r) return;
   const flips = r.moved.filter((m) => m.flip);
-  const label = (m) => `${m.st.name} (${m.g.name}, ${m.b === "F" ? "nota final" : m.b + "° bim."}): ${fmt(m.a)} → ${fmt(m.z)}`;
+  const label = (m) => `${m.st.name} (${m.g.name}, ${m.b === "F" ? "nota final" : perShort(Number(m.b))}): ${fmt(m.a)} → ${fmt(m.z)}`;
   openModal(`<h2>📢 El MEP actualizó lineamientos</h2>
     <p>Ya dejé tu bitácora al día. No tenés que hacer nada.</p>
     ${r.news.length ? `<h3>Novedades</h3><ul class="rem-list">${r.news.map((n) => `<li><span class="rt">${esc(n.texto)}</span></li>`).join("")}</ul>` : ""}
@@ -1068,6 +1148,7 @@ function rulesCard() {
     <h2>📘 Lineamientos del MEP</h2>
     <p class="hint">${esc(r.reglamento || "")}</p>
     <p>Última revisión: <b>${esc(r.ultimaRevision || r.version)}</b></p>
+    <table class="weights"><tbody>${[1, 2].map((c) => `<tr><td><b>${CICLO_LONG[c]}</b></td><td class="hint">${(r.componentesPorCiclo?.[c] || COMP_PRESETS).map((x) => `${esc(x.name)} ${x.weight}%`).join(" · ")}</td></tr>`).join("")}</tbody></table>
     <p class="hint">Cuando el MEP cambia algo, la bitácora se actualiza sola (porcentajes, notas, fechas, prueba de 6° y eximición) y te muestra un resumen.${S.mepLastReport ? ` Última actualización aplicada: ${esc(S.mepLastReport.at)}.` : ""}</p>
     ${(r.novedades || []).length ? `<h3>Novedades</h3><ul class="rem-list">${r.novedades.slice(-6).reverse().map((n) => `<li><span class="rt">${esc(n.texto)}</span><span class="due">${esc(n.fecha)}</span></li>`).join("")}</ul>` : ""}
     ${(r.pendienteConfirmar || []).length ? `<h3>Por confirmar con la dirección</h3><ul>${r.pendienteConfirmar.map((t) => `<li class="hint">${esc(t)}</li>`).join("")}</ul>` : ""}
@@ -1092,16 +1173,16 @@ function viewSetup() {
   <div class="strip two">
     <div class="panel box">
       <h2>⚖️ Porcentajes de ${esc(g.name)}</h2>
-      <p class="hint">Estos valores se usan en todos los bimestres de este grupo.</p>
-      <label class="field inline" style="margin:6px 0 10px">🎒 Grado que da en este grupo: <select data-act="set-grade">${gradeOptions(g.grade)}</select></label>
+      <p class="hint">Estos valores se usan en todos los periodos de este grupo.</p>
+      <label class="field inline" style="margin:6px 0 10px">🎒 Grado que da en este grupo: <select data-act="set-grade">${gradeOptions(g.grade)}</select>${cicloOf(g) ? ` <span class="pill none">${CICLO_LONG[cicloOf(g)]}</span>` : ""}</label>
       <table class="weights"><tbody>${rows}</tbody></table>
       <p id="totalLine" class="${total === 100 ? "total-ok" : "total-bad"}">Total: <b>${fmt(total)}%</b> ${total === 100 ? "✓" : "(debería ser 100%)"}</p>
       <div class="row">
         ${missing.map((m) => `<button class="btn small white" data-act="add-comp" data-key="${m.key}" data-name="${m.name}">＋ ${m.name}</button>`).join("")}
         <button class="btn small white" data-act="add-comp-custom">＋ Otro rubro</button>
       </div>
-      ${g.followMep === false || presetSig(g.components.filter((c) => Number(c.weight) > 0)) !== presetSig(COMP_PRESETS) ? `<p class="hint" style="margin-top:10px">Este grupo usa <b>porcentajes propios</b> y no se actualiza solo. Porcentajes del MEP para primaria: ${COMP_PRESETS.map((c) => `${esc(c.name)} ${c.weight}%`).join(", ")}.
-        <button class="btn small" data-act="apply-mep">Usar porcentajes del MEP</button></p>` : `<p class="hint total-ok" style="margin-top:10px">✓ Porcentajes del MEP para primaria. Se actualizan solos si el MEP los cambia.</p>`}
+      ${g.followMep === false || presetSig(g.components.filter((c) => Number(c.weight) > 0)) !== presetSig(presetFor(g)) ? `<p class="hint" style="margin-top:10px">Este grupo usa <b>porcentajes propios</b> y no se actualiza solo. Porcentajes del MEP${cicloOf(g) ? ` para ${CICLO_NAME[cicloOf(g)].toLowerCase()}` : ""}: ${presetFor(g).map((c) => `${esc(c.name)} ${c.weight}%`).join(", ")}.
+        <button class="btn small" data-act="apply-mep">Usar porcentajes del MEP</button></p>` : `<p class="hint total-ok" style="margin-top:10px">✓ Porcentajes del MEP${cicloOf(g) ? ` para ${CICLO_NAME[cicloOf(g)].toLowerCase()}` : ""}. Se actualizan solos si el MEP los cambia.</p>`}
       ${isSixth(g) ? `<div class="nat-box">
         <h3>🎓 Prueba nacional de 6° grado</h3>
         <p class="hint">En 6° la prueba cuenta para la nota final del año. Las notas de la prueba se escriben en el <b>Resumen anual</b>.</p>
@@ -1109,8 +1190,8 @@ function viewSetup() {
           <label class="field">Nombre<input data-act="nat-name" value="${esc(g.nat.name)}"></label>
           <label class="field">Peso en la nota final<span><input type="number" min="0" max="100" step="0.5" data-act="nat-weight" value="${g.nat.weight}" style="width:90px"> %</span></label>
         </div>
-        <p class="hint">Nota final = promedio de bimestres × ${fmt(100 - g.nat.weight)}% + prueba × ${fmt(g.nat.weight)}%</p>
-      </div>` : g.grade ? `<p class="hint">📘 ${g.grade}° grado: no lleva prueba nacional. La nota final es el promedio de los bimestres.</p>`
+        <p class="hint">Nota final = promedio de periodos × ${fmt(100 - g.nat.weight)}% + prueba × ${fmt(g.nat.weight)}%</p>
+      </div>` : g.grade ? `<p class="hint">📘 ${g.grade}° grado: no lleva prueba nacional. La nota final es el promedio de los periodos.</p>`
         : `<p class="total-bad">Elegí el grado del grupo para saber si lleva prueba nacional (solo 6°).</p>`}
     </div>
     <div class="panel box">
@@ -1118,18 +1199,18 @@ function viewSetup() {
       <div class="strip">
         <div class="row">
           <label class="field">Año<input type="number" data-act="set-year" value="${S.year}" style="width:100px"></label>
-          <label class="field">Bimestres en el año
+          <label class="field">Periodos en el año
             <select data-act="set-bims">${[1, 2, 3, 4].map((n) => `<option ${n === S.bimestres ? "selected" : ""}>${n}</option>`).join("")}</select></label>
           <label class="field">Nota para aprobar<input type="number" data-act="set-pass" value="${S.passMark}" style="width:90px"></label>
         </div>
-        <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${i + 1}° bimestre</b></td>
+        <table class="weights"><tbody>${S.periods.map((p, i) => `<tr><td><b>${perLow(i + 1)}</b></td>
           <td>del <input type="date" data-act="set-period" data-i="${i}" data-k="start" value="${p.start}"></td>
           <td>al <input type="date" data-act="set-period" data-i="${i}" data-k="end" value="${p.end}"></td></tr>`).join("")}</tbody></table>
-        <p class="hint">Calendario MEP ${esc(RULES.cursoLectivo)}: ${RULES.periodos.map((p, i) => `${i + 1}° periodo del ${esc(p.start)} al ${esc(p.end)}`).join(", ")}.</p>
+        <p class="hint">Calendario MEP ${esc(RULES.cursoLectivo)}: ${RULES.periodos.map((p, i) => `${perLow(i + 1)} del ${esc(p.start)} al ${esc(p.end)}`).join(", ")}.</p>
         <label class="field">Nota para eximirse de la última prueba<input type="number" data-act="set-exempt" value="${S.exemptMark}" style="width:90px"></label>
         <p class="hint">${esc(RULES.eximir?.articulo || "Artículo 49")} del reglamento del MEP: puede eximirse de la última prueba del último periodo quien tenga ${S.exemptMark} o más en el primer periodo y ${S.exemptMark} o más en cada componente del último periodo (en materias con al menos dos pruebas por periodo), y además la nota mínima de conducta.</p>
       </div>
-      <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del bimestre es la suma de los aportes.</p>
+      <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del periodo es la suma de los aportes.</p>
     </div>
     ${rulesCard()}
   </div>`;
@@ -1152,9 +1233,9 @@ function viewLog() {
       <button class="btn" data-act="add-log">Anotar en la bitácora</button>
     </div>
     <div>
-      ${entries.length ? entries.map((e) => `<div class="log-entry"><div class="date">${esc(e.date)}<span class="tag">${e.bim}° bim.</span></div>
+      ${entries.length ? entries.map((e) => `<div class="log-entry"><div class="date">${esc(e.date)}<span class="tag">${perShort(e.bim)}</span></div>
         <div class="txt">${esc(e.text)}</div><button class="x-btn" data-act="del-log" data-id="${e.id}">🗑️</button></div>`).join("")
-        : `<div class="panel box empty"><p>La bitácora de este bimestre está vacía.</p></div>`}
+        : `<div class="panel box empty"><p>La bitácora de este periodo está vacía.</p></div>`}
     </div>
   </div>`;
 }
@@ -1168,10 +1249,10 @@ function viewFiles() {
   <div class="strip two">
     <div class="panel box file-card">
       <h2>📗 Excel</h2>
-      <p>Exporta <b>todos los grupos y bimestres</b> en un solo libro de Excel (una hoja por grupo y bimestre, más el resumen anual).</p>
+      <p>Exporta <b>todos los grupos y periodos</b> en un solo libro de Excel (una hoja por grupo y periodo, más el resumen anual).</p>
       <div class="row">
         <button class="btn green" data-act="export-xlsx">Descargar .xlsx</button>
-        <button class="btn white" data-act="export-csv">Descargar .csv (bimestre actual)</button>
+        <button class="btn white" data-act="export-csv">Descargar .csv (periodo actual)</button>
       </div>
       <h3>¿Hiciste cambios en Excel?</h3>
       <p class="hint">Subí el archivo aquí y los cambios (notas, estudiantes nuevos, actividades nuevas) se pasan a la página. Funciona con .xlsx, .xls, .ods y .csv. No cambies el nombre de las hojas ni la primera columna.</p>
@@ -1180,7 +1261,7 @@ function viewFiles() {
 
     <div class="panel box file-card">
       <h2>📘 Word</h2>
-      <p>Crea un informe con las notas de cada bimestre y el resumen anual, listo para imprimir o editar en Word.</p>
+      <p>Crea un informe con las notas de cada periodo y el resumen anual, listo para imprimir o editar en Word.</p>
       <div class="row">
         <button class="btn blue" data-act="export-doc">Informe del grupo actual</button>
         <button class="btn white" data-act="export-doc-all">Informe de todos los grupos</button>
@@ -1286,7 +1367,7 @@ function onViewClick(e) {
     "go-auto"() { const r = getReminders().filter((r) => r.go.view !== "reminders")[+el.dataset.i]; if (r) window.goToReminder(r.go); },
     "check-rules"() { toast("Revisando…", "pop"); loadRules(true); },
     "apply-mep"() {
-      confirmModal(`¿Usar los porcentajes del MEP en este grupo (${COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ")})? Las notas se recalculan solas y desde ahora se actualiza solo cuando el MEP cambie algo.`, () => {
+      confirmModal(`¿Usar los porcentajes del MEP en este grupo (${presetFor(g).map((c) => `${c.name} ${c.weight}%`).join(", ")})? Las notas se recalculan solas y desde ahora se actualiza solo cuando el MEP cambie algo.`, () => {
         syncGroupToRules(g); save(); render(); toast("Porcentajes del MEP aplicados ✓");
       });
     },
@@ -1375,6 +1456,9 @@ function onViewInput(e) {
     if (isEx(el.value)) { el.classList.remove("bad"); g.scores[el.dataset.aid][el.dataset.sid] = "E"; }
     else if (el.value.trim() === "") delete g.scores[el.dataset.aid][el.dataset.sid];
     else if (v !== null) g.scores[el.dataset.aid][el.dataset.sid] = v;
+    const act = g.activities.find((x) => x.id === el.dataset.aid);
+    const note = el.parentElement.querySelector(".cnote");
+    if (act && note) note.textContent = cellNote(act, g.scores[el.dataset.aid][el.dataset.sid]);
     save(); refreshCalcs(); updateRemCount();
   }
   if (el.dataset.act === "comp-weight" || el.dataset.act === "comp-name") {
@@ -1403,7 +1487,10 @@ function onViewChange(e) {
   } else if (act === "set-year") { S.year = num(el.value) || S.year; save(); renderChrome(); }
   else if (act === "set-bims") { S.bimestres = +el.value; fitPeriods(S); if (S.ui.bim > S.bimestres) S.ui.bim = 1; save(); render(); }
   else if (act === "set-period") { S.periods[+el.dataset.i][el.dataset.k] = el.value; save(); renderChrome(); }
-  else if (act === "set-grade") { g.grade = num(el.value); save(); render(); toast(isSixth(g) ? "6° grado: se agregó la prueba nacional 🎓" : `Grado guardado`); }
+  else if (act === "set-grade") {
+    const before = cicloOf(g); g.grade = num(el.value);
+    if (g.followMep !== false && before !== cicloOf(g)) syncGroupToRules(g);
+    save(); render(); toast(isSixth(g) ? "6° grado: se agregó la prueba nacional 🎓" : `Grado guardado`); }
   else if (act === "nat-name") { g.nat.name = el.value.trim() || "Prueba nacional"; save(); }
   else if (act === "nat-weight") { g.nat.weight = Math.min(100, Math.max(0, num(el.value) ?? 0)); save(); render(); }
   else if (act === "set-exempt") { S.exemptMark = num(el.value) ?? 90; save(); }
@@ -1456,22 +1543,40 @@ function confirmModal(msg, cb) {
 function activityModal(a, compKey) {
   const g = G();
   const isNew = !a;
-  a ||= { id: uid(), bim: S.ui.bim, comp: compKey, name: "", max: 10, date: today() };
-  const c = compByKey(g, a.comp);
-  const n = g.activities.filter((x) => x.bim === a.bim && x.comp === a.comp).length + 1;
-  openModal(`<h2>${isNew ? "Nueva actividad" : "Editar actividad"} · ${esc(c?.name || "")}</h2>
-    <label class="field">Nombre<input id="aName" value="${esc(a.name || (isNew ? `${c?.name?.split(" ")[0] || "Actividad"} ${n}` : ""))}"></label>
+  const key = a ? a.comp : compKey;
+  const c = compByKey(g, key);
+  const isTest = key === "exa";
+  const isTask = key === "ext";
+  const bim = a ? a.bim : S.ui.bim;
+  const others = g.activities.filter((x) => x.bim === bim && x.comp === key && (!a || x.id !== a.id));
+  const used = others.reduce((t, x) => t + (Number(x.valor) || 0), 0);
+  const left = Math.max(0, (Number(c?.weight) || 0) - used);
+  // la primera prueba suele valer más (ej. 20% de 35%) y la segunda el resto
+  const suggest = !others.length ? Math.round((Number(c?.weight) || 0) * 4 / 7) : left;
+  a ||= { id: uid(), bim, comp: key, name: "", max: isTest ? 40 : 10, date: today(), ...(isTest ? { valor: suggest } : {}), ...(isTask ? { type: "rubrica", max: 3 } : {}) };
+  const n = others.length + 1;
+  const defName = isTest ? `Prueba ${n}` : isTask ? `Tarea ${n}` : `${c?.name?.split(" ")[0] || "Actividad"} ${n}`;
+  openModal(`<h2>${isNew ? "Nueva" : "Editar"} ${isTest ? "prueba" : isTask ? "tarea" : "actividad"} · ${esc(c?.name || "")}</h2>
+    <label class="field">Nombre<input id="aName" value="${esc(a.name || (isNew ? defName : ""))}"></label>
+    ${isTask ? `<label class="field">Forma de calificar<select id="aType"><option value="rubrica" ${isRubric(a) ? "selected" : ""}>Rúbrica: 1 Inicial · 2 Intermedio · 3 Avanzado</option><option value="puntos" ${!isRubric(a) ? "selected" : ""}>Por puntos</option></select></label>` : ""}
     <div class="row">
-      <label class="field">Puntos totales<input id="aMax" type="number" min="0.5" step="0.5" value="${a.max}"></label>
+      <label class="field" id="aMaxBox" ${isRubric(a) ? 'style="display:none"' : ""}>${isTest ? "Puntos de la prueba" : "Puntos totales"}<input id="aMax" type="number" min="0.5" step="0.5" value="${a.max}"></label>
+      ${isTest ? `<label class="field">Valor (%)<input id="aValor" type="number" min="0" step="0.5" value="${a.valor ?? suggest}"></label>` : ""}
       <label class="field">Fecha<input id="aDate" type="date" value="${a.date || ""}"></label>
     </div>
+    ${isTest ? `<p class="hint">Las pruebas del periodo deben sumar ${fmt(c?.weight)}%. ${others.length ? `Las otras ya suman ${fmt(used)}%, quedan ${fmt(left)}%.` : "Por lo general la primera vale más (ej. 20%) y la segunda el resto (ej. 15%)."} Ejemplo: si saca 36 de 40 puntos → nota 90 → 90% del valor.</p>` : ""}
+    ${isTask ? `<p class="hint">Con rúbrica, cada tarea vale 3 puntos. El rubro se calcula con los puntos acumulados (ej. 6 de 9 → 66,7% del ${fmt(c?.weight)}%). Si no la entregó, elegí 0.</p>` : ""}
     <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`, (cEl) => {
+    const typeSel = $("#aType", cEl);
+    if (typeSel) typeSel.onchange = () => { $("#aMaxBox", cEl).style.display = typeSel.value === "rubrica" ? "none" : ""; };
     const ok = () => {
-      a.name = $("#aName").value.trim() || "Actividad";
-      a.max = num($("#aMax").value) || 10;
+      a.name = $("#aName").value.trim() || defName;
+      if (typeSel) a.type = typeSel.value;
+      a.max = isRubric(a) ? 3 : num($("#aMax").value) || 10;
+      if (isTest) a.valor = num($("#aValor").value) ?? 0;
       a.date = $("#aDate").value;
       if (isNew) g.activities.push(a);
-      closeModal(); save(); render(); toast(isNew ? "Actividad agregada 📌" : "Actividad actualizada");
+      closeModal(); save(); render(); toast(isNew ? "Agregada 📌" : "Actualizada");
     };
     $("#mOk", cEl).onclick = ok;
     $("#aName", cEl).onkeydown = (e) => e.key === "Enter" && ok();
@@ -1504,13 +1609,14 @@ function restoreTxt(file) {
 }
 
 /* ---------------- Excel ---------------- */
-const sheetName = (g, b) => `${b}B - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31);
-const actHeader = (g, a) => `${compByKey(g, a.comp)?.name || a.comp}: ${a.name} /${a.max}`;
+const sheetName = (g, b) => `P${b} - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31);
+const actHeader = (g, a) => `${compByKey(g, a.comp)?.name || a.comp}: ${a.name} /${a.max}${Number(a.valor) > 0 ? ` (${a.valor}%)` : ""}${isRubric(a) ? " [rúbrica]" : ""}`;
+const HEAD_RE = /^(.+?):\s*(.+?)\s*\/\s*([\d.,]+)\s*(?:\(([\d.,]+)\s*%\))?\s*(\[rúbrica\])?\s*$/i;
 
 function bimSheetRows(g, bim) {
   const comps = g.components;
   const acts = comps.flatMap((c) => g.activities.filter((a) => a.bim === bim && a.comp === c.key));
-  const header = ["Estudiante", ...acts.map((a) => actHeader(g, a)), ...comps.map((c) => `% ${c.name} (${c.weight}%)`), "Nota bimestre"];
+  const header = ["Estudiante", ...acts.map((a) => actHeader(g, a)), ...comps.map((c) => `% ${c.name} (${c.weight}%)`), "Nota periodo"];
   const rows = [...g.students].sort(sortByName).map((s) => {
     const res = bimGrade(g, s.id, bim);
     return [
@@ -1538,7 +1644,7 @@ function exportXlsx() {
     }
     // anual
     const six = isSixth(g);
-    const head = ["Estudiante", ...Array.from({ length: S.bimestres }, (_, i) => `${i + 1}° Bimestre`), "Promedio bimestres",
+    const head = ["Estudiante", ...Array.from({ length: S.bimestres }, (_, i) => `${perName(i + 1)}`), "Promedio periodos",
       ...(six ? [`Prueba: ${g.nat.name} (${g.nat.weight}%)`] : []), "Nota final", "Condición"];
     const cell = (v) => (v === null || v === undefined ? "" : round(v));
     const rows = [...g.students].sort(sortByName).map((s) => {
@@ -1644,14 +1750,14 @@ function importSpreadsheet(file) {
           }
           continue;
         }
-        // ¿a qué grupo y bimestre pertenece la hoja?
+        // ¿a qué grupo y periodo pertenece la hoja?
         let g, bim;
         if (meta[name]) { g = S.groups.find((x) => x.id === meta[name].groupId); bim = meta[name].bim; }
         if (!g) {
-          const m = name.match(/^(\d+)B\s*-\s*(.+)$/);
-          if (m) { bim = +m[1]; g = S.groups.find((x) => normName(sheetName(x, bim)) === normName(name)) || S.groups.find((x) => normName(x.name) === normName(m[2])); }
+          const m = name.match(/^(?:(\d+)B|P(\d+))\s*-\s*(.+)$/);
+          if (m) { bim = +(m[1] || m[2]); m[2] = m[3]; g = S.groups.find((x) => normName(sheetName(x, bim)) === normName(name)) || S.groups.find((x) => normName(x.name) === normName(m[2])); }
         }
-        if (!g && wb.SheetNames.length === 1) { g = G(); bim = S.ui.bim || 1; } // CSV suelto → grupo y bimestre actuales
+        if (!g && wb.SheetNames.length === 1) { g = G(); bim = S.ui.bim || 1; } // CSV suelto → grupo y periodo actuales
         if (!g || !bim) continue;
         sheetsUsed++;
         const aoa = XLSX.utils.sheet_to_json(wb.Sheets[name], { header: 1, defval: "" });
@@ -1661,21 +1767,21 @@ function importSpreadsheet(file) {
         const colAct = {};
         header.forEach((h, ci) => {
           if (ci === 0 || !h.trim()) return;
-          if (/^%|^Nota bimestre/i.test(h)) return;
+          if (/^%|^Nota (periodo|bimestre)/i.test(h)) return;
           let aid = meta[name]?.cols[ci];
           let act = aid && g.activities.find((a) => a.id === aid);
           if (!act) act = g.activities.find((a) => a.bim === bim && normName(actHeader(g, a)) === normName(h));
           if (!act) {
             // columna nueva: “Rubro: Nombre /max”
-            const m = h.match(/^(.+?):\s*(.+?)\s*\/\s*([\d.,]+)\s*$/);
+            const m = h.match(HEAD_RE);
             const comp = m && g.components.find((c) => normName(c.name) === normName(m[1]));
             if (!comp) return;
-            act = { id: uid(), bim, comp: comp.key, name: m[2], max: num(m[3]) || 10, date: "" };
+            act = { id: uid(), bim, comp: comp.key, name: m[2], max: num(m[3]) || 10, date: "", ...(m[4] ? { valor: num(m[4]) } : {}), ...(m[5] ? { type: "rubrica", max: 3 } : {}) };
             g.activities.push(act); newAct++;
           } else {
             // ¿cambió el nombre o los puntos en Excel?
-            const m = h.match(/^(.+?):\s*(.+?)\s*\/\s*([\d.,]+)\s*$/);
-            if (m) { act.name = m[2]; act.max = num(m[3]) || act.max; }
+            const m = h.match(HEAD_RE);
+            if (m) { act.name = m[2]; if (!isRubric(act)) act.max = num(m[3]) || act.max; if (m[4]) act.valor = num(m[4]); }
           }
           colAct[ci] = act;
         });
@@ -1695,7 +1801,7 @@ function importSpreadsheet(file) {
           }
         }
       }
-      if (!sheetsUsed) return toast("No encontré hojas de bimestre en ese archivo", "oops");
+      if (!sheetsUsed) return toast("No encontré hojas de periodo en ese archivo", "oops");
       save(); render();
       toast(`Importado: ${changed} nota(s) cambiadas, ${newSt} estudiante(s) y ${newAct} actividad(es) nuevas`);
     } catch (e) {
@@ -1717,12 +1823,12 @@ function exportDoc(groups) {
     for (let b = 1; b <= S.bimestres; b++) {
       const { header, rows, acts } = bimSheetRows(g, b);
       if (!acts.length) continue;
-      body += `<h3>${b}° Bimestre</h3><table><tr>${header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
+      body += `<h3>${perName(b)}</h3><table><tr>${header.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>
         ${rows.map((r) => `<tr>${r.map((c, i) => `<td${i === 0 ? ' class="n"' : ""}>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`;
     }
     const six = isSixth(g);
-    if (six) body += `<p>6° grado: nota final = promedio de bimestres × ${fmt(100 - g.nat.weight)}% + ${esc(g.nat.name)} × ${fmt(g.nat.weight)}%</p>`;
-    body += `<h3>Resumen anual</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${i + 1}° Bim.</th>`).join("")}<th>Promedio bimestres</th>${six ? `<th>${esc(g.nat.name)}</th>` : ""}<th>Nota final</th><th>Condición</th></tr>`;
+    if (six) body += `<p>6° grado: nota final = promedio de periodos × ${fmt(100 - g.nat.weight)}% + ${esc(g.nat.name)} × ${fmt(g.nat.weight)}%</p>`;
+    body += `<h3>Resumen anual</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${perShort(i + 1)}</th>`).join("")}<th>Promedio periodos</th>${six ? `<th>${esc(g.nat.name)}</th>` : ""}<th>Nota final</th><th>Condición</th></tr>`;
     [...g.students].sort(sortByName).forEach((s) => {
       const fg = finalGrade(g, s.id);
       body += `<tr><td class="n">${esc(s.name)}</td>${Array.from({ length: S.bimestres }, (_, i) => `<td>${fmt(bimGrade(g, s.id, i + 1).total)}</td>`).join("")}
@@ -1740,7 +1846,7 @@ function exportDoc(groups) {
     }
     if (g.log.length) {
       body += `<h3>Bitácora</h3>` + [...g.log].sort((a, b) => a.date.localeCompare(b.date))
-        .map((e) => `<div class="log"><b>${esc(e.date)}</b> (${e.bim}° bim.) — ${esc(e.text).replace(/\n/g, "<br>")}</div>`).join("");
+        .map((e) => `<div class="log"><b>${esc(e.date)}</b> (${perShort(e.bim)}) — ${esc(e.text).replace(/\n/g, "<br>")}</div>`).join("");
     }
   }
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">

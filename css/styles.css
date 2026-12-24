@@ -639,3 +639,14 @@ body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
 .chk.upd{display:flex;width:100%;margin:4px 0;text-align:left}
 .intro-clock{display:inline-block;margin-top:6px!important;font-size:22px;background:#ffffffcc;border:2px solid #0003;border-radius:12px;padding:2px 14px}
 @media (max-width:760px){.intro-clock{font-size:17px}}
+
+/* ===== tabla de notas: bloques por rubro bien separados ===== */
+.grades th.comp.blk,.grades th.pcth,.grades td.pct{border-right:4px solid #6b6b6b!important}
+.grades th.sumh{background:#eef3f8!important;font-size:14px}
+.grades td.sumc{background:#f5f8fb!important;font-weight:600;font-size:16px;min-width:62px}
+.grades td.sumc.pct{background:#e8f1e4!important;color:#2f6a28}
+.grades th.addcol,.grades td.addcol{background:#fafafa!important;width:34px;padding:2px}
+.grades td .cnote{font-size:12px;color:#5a6b7a;margin-top:2px;white-space:nowrap}
+.grades select.score.rub{font-size:15px;padding:3px 2px;border-width:2px;max-width:128px}
+.grades select.score.rub.ex{background:#e2d6ff}
+@media (max-width:760px){.grades select.score.rub{max-width:96px;font-size:14px}.grades td.sumc{min-width:52px;font-size:14px}}

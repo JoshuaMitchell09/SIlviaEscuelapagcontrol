@@ -10,7 +10,7 @@ const Help = (() => {
   /* ---------------- manual: temas, palabras clave y respuesta ---------------- */
   const TOPICS = [
     { t: "Agregar una tarea o examen", k: ["agrego tarea", "agregar tarea", "agregar actividad", "nueva actividad", "tarea", "examen", "quiz", "prueba corta", "trabajo", "actividad"],
-      a: "En **Calificaciones**, elegí el bimestre y tocá el botón **＋** del rubro (Trabajo cotidiano, Extra clase o Exámenes). Escribí el nombre y los puntos totales. Después anotá los puntos de cada estudiante: la nota se calcula sola. [[ir:grades]]" },
+      a: "En **Calificaciones**, elegí el periodo y tocá el botón **＋** del rubro (Trabajo cotidiano, Extra clase o Exámenes). Escribí el nombre y los puntos totales. Después anotá los puntos de cada estudiante: la nota se calcula sola. [[ir:grades]]" },
     { t: "Editar o borrar una actividad", k: ["borrar actividad", "editar actividad", "cambiar puntos", "eliminar tarea", "borrar tarea", "me equivoque", "tarea", "examen", "actividad", "borr", "elimin", "edit", "modific", "quit"],
       a: "En **Calificaciones**, en el encabezado de la actividad tocá ✏️ para cambiar el nombre, los puntos o la fecha, o 🗑️ para borrarla con sus notas. [[ir:grades]]" },
     { t: "Escribir notas", k: ["escribir nota", "poner nota", "anotar nota", "puntos", "calificar", "llenar notas"],
@@ -20,21 +20,27 @@ const Help = (() => {
     { t: "Cambiar o quitar un estudiante", k: ["cambiar nombre", "corregir nombre", "quitar estudiante", "borrar estudiante", "se fue", "traslado", "quit", "alumno", "estudiante"],
       a: "En **Estudiantes**, tocá el nombre para corregirlo. Con 🗑️ se quita del grupo junto con sus notas (hacé un respaldo antes por si acaso). [[ir:students]]" },
     { t: "Eximir a un estudiante", k: ["exim", "exonera", "exento", "adecuacion", "articulo 49", "90", "95", "ultima prueba"],
-      a: () => "**Eximirse de la última prueba (" + (RULES.eximir?.articulo || "art. 49") + "):** en **Estudiantes** la página revisa sola quién cumple: " + S.exemptMark + " o más en el 1° bimestre y " + S.exemptMark + " o más en cada rubro del 2° bimestre (sin contar la última prueba). Creá la última prueba con su fecha y tocá **Eximir a los que cumplen**. La conducta se revisa aparte.\n\nTambién podés eximir a mano: escribí **E** en una actividad, o tocá 🎓 junto al nombre para eximir de un rubro completo o de la prueba de 6°. El peso de lo eximido se reparte entre los demás rubros. [[ir:students]]" },
+      a: () => "**Eximirse de la última prueba (" + (RULES.eximir?.articulo || "art. 49") + "):** en **Estudiantes** la página revisa sola quién cumple: " + S.exemptMark + " o más en el primer periodo y " + S.exemptMark + " o más en cada rubro del segundo periodo (sin contar la última prueba). Creá la última prueba con su fecha y tocá **Eximir a los que cumplen**. La conducta se revisa aparte.\n\nTambién podés eximir a mano: escribí **E** en una actividad, o tocá 🎓 junto al nombre para eximir de un rubro completo o de la prueba de 6°. El peso de lo eximido se reparte entre los demás rubros. [[ir:students]]" },
     { t: "Cambiar los porcentajes", k: ["porcentaje", "peso", "rubro", "valor", "cotidiano", "extra clase", "asistencia", "proyecto"],
-      a: () => "Los grupos nuevos usan los porcentajes del MEP para primaria: **" + COMP_PRESETS.map((c) => `${c.name} ${c.weight}%`).join(", ") + "**. En **Porcentajes** podés cambiarlos (tienen que sumar 100%) o volver a los del MEP con un botón. [[ir:setup]]" },
-    { t: "Cómo se calcula la nota", k: ["calcula", "como se saca", "formula", "por que tiene esa nota", "nota del bimestre"],
-      a: "En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La **nota del bimestre** es la suma de esos aportes y la **anual** es el promedio de los bimestres. [[ir:setup]]" },
+      a: () => "Cada grupo usa los porcentajes del MEP de su ciclo. **Primer ciclo (1° a 3°):** " + (RULES.componentesPorCiclo?.[1] || COMP_PRESETS).map((c) => `${c.name} ${c.weight}%`).join(", ") + ". **Segundo ciclo (4° a 6°):** " + (RULES.componentesPorCiclo?.[2] || COMP_PRESETS).map((c) => `${c.name} ${c.weight}%`).join(", ") + ". En **Porcentajes** podés cambiarlos (tienen que sumar 100%) o volver a los del MEP con un botón. [[ir:setup]]" },
+    { t: "Calificar pruebas (valor y puntos)", k: ["prueba", "examen", "valor", "porcentaje de la prueba", "puntos obtenidos", "20%", "15%"],
+      a: () => "Cada prueba tiene **puntos** y **valor (%)**. Al crearla con ＋ en Pruebas ponés, por ejemplo, 40 puntos y valor 20%; la segunda prueba lleva el resto (ej. 15%) para completar el " + ((RULES.componentesPorCiclo?.[1] || COMP_PRESETS).find((c) => c.key === "exa")?.weight ?? 35) + "%. Escribís los **puntos obtenidos** y la página saca la nota y el %: 36 de 40 → nota 90 → 18% de 20%. [[ir:grades]]" },
+    { t: "Tareas con rúbrica", k: ["tarea", "rubrica", "inicial", "intermedio", "avanzado", "nivel"],
+      a: "Las tareas se califican con rúbrica: **1 Inicial, 2 Intermedio, 3 Avanzado** (0 si no la entregó). Cada tarea vale 3 puntos; la página suma los puntos (ej. 6 de 9), saca la nota y el % del rubro Tareas. Creá cada tarea con ＋ en Tareas y elegí el nivel de cada estudiante. [[ir:grades]]" },
+    { t: "Primer y Segundo ciclo", k: ["ciclo", "primer ciclo", "segundo ciclo", "1 a 3", "4 a 6"],
+      a: "Los grupos se dividen por ciclo según el grado: **Primer ciclo** (1°, 2° y 3°) y **Segundo ciclo** (4°, 5° y 6°). Cada grupo usa los porcentajes del MEP de su ciclo. El grado se elige al crear el grupo o en **Porcentajes**. [[ir:setup]]" },
+    { t: "Cómo se calcula la nota", k: ["calcula", "como se saca", "formula", "por que tiene esa nota", "nota del periodo"],
+      a: "En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La **nota del periodo** es la suma de esos aportes y la **anual** es el promedio de los periodos. [[ir:setup]]" },
     { t: "Nota mínima para aprobar", k: ["nota minima", "aprobar con", "70", "minimo", "aprobado"],
       a: "La nota para aprobar (70 por defecto) se cambia en **Porcentajes**, en la parte de Curso lectivo. [[ir:setup]]" },
     { t: "Prueba de 6° grado", k: ["sexto", "6 grado", "prueba nacional", "faro"],
       a: () => "Si el grupo es de **6° grado** (se elige en Porcentajes), la prueba nacional cuenta en la nota final. Su nota (0 a 100) se escribe en el **Resumen anual**. Según el MEP pesa " + (RULES.pruebaNacional6?.peso ?? 40) + "% de la nota final; se puede cambiar en Porcentajes. [[ir:setup]] [[ir:grades:0]]" },
     { t: "Crear otro grupo", k: ["grupo nuevo", "otro grupo", "crear grupo", "seccion", "grado", "nombre del grupo", "borrar grupo", "cambiar de grupo"],
       a: "Tocá **+ Grupo** arriba, poné el nombre y el grado. Para cambiar de grupo, usá el selector **Grupo** de arriba. El **nombre** del grupo se cambia (o el grupo se borra) en **Estudiantes**, y el **grado** en **Porcentajes**. [[ir:students]] [[ir:setup]]" },
-    { t: "Fechas de los bimestres", k: ["fecha", "bimestre", "calendario", "vacaciones", "periodo"],
+    { t: "Fechas de los periodos", k: ["fecha", "periodo", "calendario", "vacaciones", "periodo"],
       a: () => "Calendario MEP " + RULES.cursoLectivo + ": " + RULES.periodos.map((p, i) => `**${i + 1}° periodo** del ${p.start} al ${p.end}`).join(", ") + ". Las fechas se cambian en **Porcentajes**, en Curso lectivo. [[ir:setup]]" },
     { t: "Ver el resumen del año", k: ["promedio", "nota final", "anual", "resumen", "quien pasa", "quien aprueba"],
-      a: "Tocá **⭐ Resumen anual** (junto a los bimestres) para ver la nota de cada bimestre, el promedio, la nota final y si aprueba. [[ir:grades:0]]" },
+      a: "Tocá **⭐ Resumen anual** (junto a los periodos) para ver la nota de cada periodo, el promedio, la nota final y si aprueba. [[ir:grades:0]]" },
     { t: "Cuotas de materiales", k: ["cuota", "cobro", "hojas", "material", "fotocopias", "abono", "pago"],
       a: "En **Cuotas** creás un cobro (nombre, monto y fecha límite). Para cada estudiante anotás cuánto pagó (sirven abonos), tocás ✓ si pagó todo o marcás 📦 si trajo el material. Abajo ves **quiénes deben**. [[ir:fees]]" },
     { t: "Bitácora del día", k: ["bitacora", "diario", "anotar lo que paso", "observacion"],
@@ -42,7 +48,7 @@ const Help = (() => {
     { t: "Recordatorios", k: ["recordatorio", "recordar", "avisar", "agenda"],
       a: "En **Recordatorios** podés anotar cosas con fecha (por ejemplo \"Entregar notas a dirección\"). Ahí también ves lo que falta, revisado automáticamente. [[ir:reminders]]" },
     { t: "Exportar a Excel", k: ["excel", "exportar", "descargar notas", "xlsx", "csv"],
-      a: "En **Archivos** tocá **Descargar .xlsx**. Sale un Excel con una hoja por grupo y bimestre, el resumen anual y las cuotas. [[ir:files]]" },
+      a: "En **Archivos** tocá **Descargar .xlsx**. Sale un Excel con una hoja por grupo y periodo, el resumen anual y las cuotas. [[ir:files]]" },
     { t: "Pasar cambios de Excel a la página", k: ["importar", "subir excel", "cambie en excel", "actualizar desde excel"],
       a: "En **Archivos** tocá **Importar desde Excel** y elegí el archivo. Se pasan las notas, estudiantes y actividades nuevas y los pagos de cuotas. No cambiés los nombres de las hojas ni la primera columna. [[ir:files]]" },
     { t: "Informe en Word o imprimir", k: ["word", "informe", "imprimir", "reporte", "papel"],
@@ -117,7 +123,7 @@ const Help = (() => {
       .replace(/^\s*[-•]\s+(.*)$/gm, "<li>$1</li>")
       .replace(/(<li>.*<\/li>\n?)+/g, (m) => `<ul>${m.replace(/\n/g, "")}</ul>`)
       .replace(/\n/g, "<br>");
-    if (goes.length) h += `<div class="ai-go">${goes.slice(0, 2).map(([v, b]) => `<button class="btn small white" data-go="${v}${b !== undefined ? ":" + b : ""}">Ir a ${VIEWS[v]}${b !== undefined ? (b === "0" ? " · Resumen anual" : ` · ${b}° bim.`) : ""} ➜</button>`).join("")}</div>`;
+    if (goes.length) h += `<div class="ai-go">${goes.slice(0, 2).map(([v, b]) => `<button class="btn small white" data-go="${v}${b !== undefined ? ":" + b : ""}">Ir a ${VIEWS[v]}${b !== undefined ? (b === "0" ? " · Resumen anual" : ` · ${perShort(b)}`) : ""} ➜</button>`).join("")}</div>`;
     return h;
   }
 
@@ -183,7 +189,7 @@ const Help = (() => {
     for (const g of S.groups) for (const s of [...g.students].sort(sortByName)) {
       for (let b = 1; b <= S.bimestres; b++) {
         const t = bimGrade(g, s.id, b).total;
-        if (t !== null && t < S.passMark) lines.push(`- **${s.name}** (${g.name}): ${fmt(t)} en el ${b}° bimestre`);
+        if (t !== null && t < S.passMark) lines.push(`- **${s.name}** (${g.name}): ${fmt(t)} en el ${perLow(b)}`);
       }
     }
     return lines.length ? `Bajo ${S.passMark}:\n${lines.slice(0, 20).join("\n")} [[ir:grades:0]]` : `Nadie está bajo ${S.passMark} por ahora. 🌟 [[ir:grades:0]]`;
