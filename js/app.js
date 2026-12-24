@@ -413,8 +413,8 @@ function initIntro() {
   t.innerHTML = t.textContent.split(" ").map((w) => `<span class="word">${[...w].map((ch) => `<span style="animation-delay:${0.2 + k++ * 0.04}s">${esc(ch)}</span>`).join("")}</span>`).join(" ");
   // Silvia lista adentro de la casita
   $("#introSilvia").innerHTML = `<div class="maestra">
-      <img class="cuerpo" src="assets/maestra-cuerpo.png" alt="Maestra Silvia">
-      <img class="brazo" src="assets/maestra-brazo.png" alt="">
+      <img class="cuerpo" src="assets/maestra-cuerpo.png?v=2" alt="Maestra Silvia">
+      <img class="brazo" src="assets/maestra-brazo.png?v=2" alt="">
       <span class="saludo-lineas"><i></i><i></i><i></i></span>
       <span class="brillo">✨</span>
     </div>`;

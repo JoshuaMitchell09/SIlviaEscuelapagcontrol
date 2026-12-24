@@ -137,8 +137,8 @@ const PUP_SVG = `
 
 const MAESTRA_HTML = `<div class="w-svg" role="button" title="Tocame y te digo qué falta">
   <div class="maestra">
-    <img class="cuerpo" src="assets/maestra-cuerpo.png" alt="Maestra Silvia" draggable="false">
-    <img class="brazo" src="assets/maestra-brazo.png" alt="" draggable="false">
+    <img class="cuerpo" src="assets/maestra-cuerpo.png?v=2" alt="Maestra Silvia" draggable="false">
+    <img class="brazo" src="assets/maestra-brazo.png?v=2" alt="" draggable="false">
     <span class="saludo-lineas"><i></i><i></i><i></i></span>
   </div>
 </div>`;

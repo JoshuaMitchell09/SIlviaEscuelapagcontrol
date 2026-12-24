@@ -30,7 +30,7 @@ h1,h2,h3{font-family:var(--title);font-weight:400;margin:0}
 /* ---------- avatar (recortes de la caricatura 2x2) ---------- */
 .avatar{
   width:180px;height:180px;
-  background-image:url("../assets/silvia.jpg");
+  background-image:url("../assets/silvia.jpg?v=2");
   background-size:200% 200%;
   border-radius:50%;
   border:4px solid var(--ink);
