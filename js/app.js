@@ -312,15 +312,15 @@ function compPercent(g, studentId, bim, compKey, excludeId) {
   return (top / den) * 100;
 }
 
-/** Puntos de rúbrica acumulados (ej. 6 de 9) en un rubro de tareas. */
+/** Puntos acumulados (ej. 36 de 40, o 6 de 9 en rúbrica) en un rubro. */
 function rubricPts(g, studentId, bim, compKey) {
   let got = 0, max = 0;
   for (const a of g.activities) {
-    if (a.bim !== bim || a.comp !== compKey || !isRubric(a)) continue;
+    if (a.bim !== bim || a.comp !== compKey) continue;
     const raw = g.scores[a.id]?.[studentId];
     if (isEx(raw)) continue;
     const v = num(raw); if (v === null) continue;
-    got += v; max += 3;
+    got += v; max += isRubric(a) ? 3 : Number(a.max) || 0;
   }
   return { got, max };
 }
@@ -705,7 +705,7 @@ function viewGrades() {
       h2 += `<th class="act-h sumh">Días</th><th class="act-h sumh">Aus.<br>injust.</th><th class="act-h sumh">Aus.<br>just.</th><th class="act-h sumh">Nota</th><th class="act-h sumh pcth">%<br><span class="mx">de ${fmt(c.weight)}%</span></th>`;
       continue;
     }
-    const hasRub = acts.some(isRubric);
+    const hasRub = acts.length > 0; // columna de puntos cuando hay actividades
     const span = acts.length + 1 + (hasRub ? 3 : 2); // actividades + botón + resumen
     h1 += `<th class="comp blk ${compClass(c.key)}" colspan="${span}">${esc(c.name)} · ${fmt(c.weight)}%</th>`;
     for (const a of acts) {
@@ -736,7 +736,7 @@ function viewGrades() {
             : `<td><input class="score ${isEx(v) ? "ex" : ""}" inputmode="text" data-aid="${a.id}" data-sid="${s.id}" data-max="${a.max}" value="${v ?? ""}">${Number(a.valor) > 0 ? `<div class="cnote">${cellNote(a, v)}</div>` : ""}</td>`;
       }
       r += `<td class="addcol"></td>`;
-      if (actsBy[c.key].some(isRubric)) r += `<td class="calc sumc" data-calc="${c.key}:pts">—</td>`;
+      if (actsBy[c.key].length) r += `<td class="calc sumc" data-calc="${c.key}:pts">—</td>`;
       r += `<td class="calc sumc" data-calc="${c.key}:nota">—</td><td class="calc sumc pct" data-calc="${c.key}:pct">—</td>`;
     }
     r += `<td class="final calc" data-calc="final">—</td></tr>`;
@@ -1747,13 +1747,15 @@ function activityModal(a, compKey) {
   const c = compByKey(g, key);
   const isTest = key === "exa";
   const isTask = key === "ext";
+  const isDaily = key === "cot";
+  const valued = isTest || isDaily; // se califican por puntos y por valor (%)
   const bim = a ? a.bim : S.ui.bim;
   const others = g.activities.filter((x) => x.bim === bim && x.comp === key && (!a || x.id !== a.id));
   const used = others.reduce((t, x) => t + (Number(x.valor) || 0), 0);
   const left = Math.max(0, (Number(c?.weight) || 0) - used);
   // la primera prueba suele valer más (ej. 20% de 35%) y la segunda el resto
-  const suggest = !others.length ? Math.round((Number(c?.weight) || 0) * 4 / 7) : left;
-  a ||= { id: uid(), bim, comp: key, name: "", max: isTest ? 40 : 10, date: today(), ...(isTest ? { valor: suggest } : {}), ...(isTask ? { type: "rubrica", max: 3 } : {}) };
+  const suggest = isTest ? (!others.length ? Math.round((Number(c?.weight) || 0) * 4 / 7) : left) : left;
+  a ||= { id: uid(), bim, comp: key, name: "", max: isTest ? 40 : 10, date: today(), ...(valued ? { valor: suggest } : {}), ...(isTask ? { type: "rubrica", max: 3 } : {}) };
   const n = others.length + 1;
   const defName = isTest ? `Prueba ${n}` : isTask ? `Tarea ${n}` : `${c?.name?.split(" ")[0] || "Actividad"} ${n}`;
   openModal(`<h2>${isNew ? "Nueva" : "Editar"} ${isTest ? "prueba" : isTask ? "tarea" : "actividad"} · ${esc(c?.name || "")}</h2>
@@ -1761,10 +1763,11 @@ function activityModal(a, compKey) {
     ${isTask ? `<label class="field">Forma de calificar<select id="aType"><option value="rubrica" ${isRubric(a) ? "selected" : ""}>Rúbrica: 1 Inicial · 2 Intermedio · 3 Avanzado</option><option value="puntos" ${!isRubric(a) ? "selected" : ""}>Por puntos</option></select></label>` : ""}
     <div class="row">
       <label class="field" id="aMaxBox" ${isRubric(a) ? 'style="display:none"' : ""}>${isTest ? "Puntos de la prueba" : "Puntos totales"}<input id="aMax" type="number" min="0.5" step="0.5" value="${a.max}"></label>
-      ${isTest ? `<label class="field">Valor (%)<input id="aValor" type="number" min="0" step="0.5" value="${a.valor ?? suggest}"></label>` : ""}
+      ${valued ? `<label class="field">Valor (%)<input id="aValor" type="number" min="0" step="0.5" value="${a.valor ?? suggest}"></label>` : ""}
       <label class="field">Fecha<input id="aDate" type="date" value="${a.date || ""}"></label>
     </div>
     ${isTest ? `<p class="hint">Las pruebas del periodo deben sumar ${fmt(c?.weight)}%. ${others.length ? `Las otras ya suman ${fmt(used)}%, quedan ${fmt(left)}%.` : "Por lo general la primera vale más (ej. 20%) y la segunda el resto (ej. 15%)."} Ejemplo: si saca 36 de 40 puntos → nota 90 → 90% del valor.</p>` : ""}
+    ${isDaily ? `<p class="hint">Los trabajos cotidianos del periodo deben sumar ${fmt(c?.weight)}%. ${others.length ? `Los otros ya suman ${fmt(used)}%, quedan ${fmt(left)}%.` : `Si vas a tener varios, repartí el ${fmt(c?.weight)}% entre ellos (ej. 5 trabajos de 10%).`} Escribís los puntos obtenidos y la página saca la nota y el %: 18 de 20 puntos → nota 90 → 90% del valor.</p>` : ""}
     ${isTask ? `<p class="hint">Con rúbrica, cada tarea vale 3 puntos. El rubro se calcula con los puntos acumulados (ej. 6 de 9 → 66,7% del ${fmt(c?.weight)}%). Si no la entregó, elegí 0.</p>` : ""}
     <div class="row"><span class="spacer"></span><button class="btn white" data-close>Cancelar</button><button class="btn" id="mOk">Guardar</button></div>`, (cEl) => {
     const typeSel = $("#aType", cEl);
@@ -1773,7 +1776,7 @@ function activityModal(a, compKey) {
       a.name = $("#aName").value.trim() || defName;
       if (typeSel) a.type = typeSel.value;
       a.max = isRubric(a) ? 3 : num($("#aMax").value) || 10;
-      if (isTest) a.valor = num($("#aValor").value) ?? 0;
+      if (valued) a.valor = num($("#aValor").value) ?? 0;
       a.date = $("#aDate").value;
       if (isNew) g.activities.push(a);
       closeModal(); save(); render(); toast(isNew ? "Agregada 📌" : "Actualizada");

@@ -26,3 +26,4 @@ Los datos se guardan automáticamente en el navegador.
 - **Pruebas con valor**: cada prueba tiene puntos y valor (%). Con los puntos obtenidos se calcula la nota (0-100) y el % ganado (ej. 36 de 40 → nota 90 → 18% de 20%).
 - **Tareas con rúbrica**: 1 Inicial, 2 Intermedio, 3 Avanzado (0 si no la entregó). Se suman los puntos (ej. 6 de 9) y se calcula la nota y el % del rubro.
 - **Asistencia (pasar lista)**: cada día se marca Presente, Ausencia injustificada, Ausencia justificada o Llegada tardía (menos o más de 10 min), con un calendario de los días tomados. El rubro Asistencia se llena solo según el art. 37 del Reglamento 45509-MEP: menos de 10% de ausencias injustificadas = 5%, y baja un punto cada 10%; las justificadas no rebajan; una tardía de menos de 10 min cuenta como media ausencia.
+- **Trabajo cotidiano por porcentaje**: igual que las pruebas, cada trabajo tiene puntos y valor (%); se ve la nota, el % ganado y el total de puntos (ej. 38 de 40).
