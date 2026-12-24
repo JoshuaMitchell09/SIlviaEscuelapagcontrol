@@ -726,3 +726,11 @@ body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
 @media (max-width:760px){.pup{width:54px;margin-left:-10px}}
 @media (prefers-reduced-motion: reduce){.pup.blink .pup-eye{transform:none}}
 .pup{width:90px}@media (max-width:760px){.pup{width:58px}}
+
+/* ===== foto o personaje propio del docente ===== */
+.w-photo{width:110px;height:auto;max-height:190px;object-fit:contain;display:block;filter:drop-shadow(2px 3px 0 #0003)}
+.walker.waving .w-photo{animation:photoHi .5s ease-in-out 4 alternate}
+@keyframes photoHi{from{transform:rotate(-3deg)}to{transform:rotate(3deg) translateY(-3px)}}
+.maestra.foto .cuerpo{max-height:260px;object-fit:contain}
+@media (max-width:760px){.w-photo{width:74px}}
+.strip.two.setup-grid{grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr))}

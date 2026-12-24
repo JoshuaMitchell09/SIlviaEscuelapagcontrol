@@ -98,6 +98,9 @@ const gradeLabel = (g) => (g.grade ? `${g.grade}° grado · ${CICLO_NAME[cicloOf
 /** Porcentajes del MEP que le tocan a un grupo según su ciclo. */
 const presetFor = (g) => ((cicloOf(g) && RULES.componentesPorCiclo?.[cicloOf(g)]) || COMP_PRESETS).map((c) => ({ ...c }));
 
+// Personalización: cada docente pone su nombre, cómo saludarle y su foto o personaje.
+const DEFAULT_PROFILE = { title: "Bitácora de la Maestra Silvia Telleria", intro: "La Bitácora de la Maestra Silvia", greet: "maestra Silvia", photo: null };
+
 function defaultState() {
   const g = newGroup("Grupo 1");
   return {
@@ -108,6 +111,7 @@ function defaultState() {
     periods: DEFAULT_PERIODS.map((p) => ({ ...p })),
     passMark: 70,
     exemptMark: 90, // nota para eximirse de la última prueba (art. 49, 45509-MEP)
+    profile: { ...DEFAULT_PROFILE },
     mepSeen: BUILTIN_RULES.version, // versión de lineamientos que la maestra ya revisó
     mepSeenSig: mepSig(BUILTIN_RULES),
     groups: [g],
@@ -161,6 +165,7 @@ function migrate(d) {
     });
   }
   if (s.exemptMark === undefined) s.exemptMark = 90;
+  s.profile = { ...DEFAULT_PROFILE, ...(d.profile || {}) };
   if (!d.ui?.ciclo) { const cg = s.groups.find((x) => x.id === s.ui.groupId); s.ui.ciclo = (cg && (cg.grade ? (cg.grade <= 3 ? 1 : 2) : cg.ciclo)) || 1; }
   if (!s.mepSeen) { s.mepSeen = BUILTIN_RULES.version; s.mepSeenSig = mepSig(BUILTIN_RULES); }
   s.groups.forEach((g) => { if (g.followMep === undefined) g.followMep = presetSig(g.components) === presetSig(presetFor(g)); });
@@ -409,10 +414,11 @@ function initIntro() {
   const intro = $("#intro"), wrap = $("#houseWrap");
   // título letra por letra
   const t = $("#introTitle");
+  t.textContent = S.profile.intro;
   let k = 0;
   t.innerHTML = t.textContent.split(" ").map((w) => `<span class="word">${[...w].map((ch) => `<span style="animation-delay:${0.2 + k++ * 0.04}s">${esc(ch)}</span>`).join("")}</span>`).join(" ");
   // Silvia lista adentro de la casita
-  $("#introSilvia").innerHTML = `<div class="maestra">
+  $("#introSilvia").innerHTML = S.profile.photo ? `<div class="maestra foto"><img class="cuerpo" src="${S.profile.photo}" alt=""><span class="saludo-lineas"><i></i><i></i><i></i></span><span class="brillo">✨</span></div>` : `<div class="maestra">
       <img class="cuerpo" src="assets/maestra-cuerpo.png?v=2" alt="Maestra Silvia">
       <img class="brazo" src="assets/maestra-brazo.png?v=2" alt="">
       <span class="saludo-lineas"><i></i><i></i><i></i></span>
@@ -473,7 +479,7 @@ function welcomeText() {
   const h = new Date().getHours();
   const saludo = h < 12 ? "¡Buenos días" : h < 18 ? "¡Buenas tardes" : "¡Buenas noches";
   const n = getReminders().length;
-  return `${saludo}, maestra Silvia! 🍎 Bienvenida a tu bitácora. ${n ? `Hoy tenés ${n} recordatorio${n > 1 ? "s" : ""}.` : "¡Todo está al día!"}`;
+  return `${saludo}, ${S.profile.greet}! 🍎 Bienvenida a tu bitácora. ${n ? `Hoy tenés ${n} recordatorio${n > 1 ? "s" : ""}.` : "¡Todo está al día!"}`;
 }
 
 function typeSpeech(text) {
@@ -617,7 +623,19 @@ function updateRemCount() {
 /* =====================================================================
    APP: barra, periodos, pestañas
    ===================================================================== */
+function applyProfile() {
+  const P = S.profile;
+  document.title = `${P.title} · ${S.year}`;
+  const h = $(".who h1"); if (h) h.textContent = P.title;
+  const f = $(".foot"); if (f) f.innerHTML = `Hecho con cariño para ${esc(P.greet)} · los datos se guardan solos en este navegador. Usá <b>Archivos</b> para respaldar en .txt, Excel o Word.`;
+  let st = $("#profStyle");
+  if (!st) { st = document.createElement("style"); st.id = "profStyle"; document.head.appendChild(st); }
+  st.textContent = P.photo ? `.avatar{background-image:url("${P.photo}")!important;background-size:cover!important;background-position:center top!important}` : "";
+  if (window.Walker?.setPhoto) Walker.setPhoto(P.photo);
+}
+
 function renderChrome() {
+  applyProfile();
   $("#yearLabel").textContent = S.year;
   $("#calStatus").textContent = calendarStatus().text;
   const gs = $("#groupSelect");
@@ -661,7 +679,7 @@ function initApp() {
     if (!first) groupModal(S.ui.ciclo);
   };
   $("#btnNewGroup").onclick = () => groupModal();
-  $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "Silvia está de vuelta" : "Silvia se fue a descansar 😴", "pop"); };
+  $("#btnWalker").onclick = () => { const on = Walker.toggle(); toast(on ? "De vuelta en la esquina 👋" : "A descansar un rato 😴", "pop"); };
   $("#btnSound").onclick = () => { const on = Sounds.toggle(); $("#btnSound").textContent = on ? "🔊" : "🔇"; if (on) Sounds.play("ok"); };
   $("#bimTabs").onclick = (e) => {
     const b = e.target.closest("[data-bim]"); if (!b) return;
@@ -1229,6 +1247,26 @@ function showRulesReport() {
   });
 }
 
+function profileCard() {
+  const P = S.profile;
+  return `<div class="panel box">
+    <h2>🎨 Personalizar</h2>
+    <p class="hint">Cada docente adapta la bitácora a su gusto.</p>
+    <div class="row" style="align-items:flex-start">
+      <div class="avatar mid"></div>
+      <div class="strip" style="flex:1">
+        <label class="field">Título de la bitácora<input data-act="prof-title" value="${esc(P.title)}"></label>
+        <label class="field">Título de la portada<input data-act="prof-intro" value="${esc(P.intro)}"></label>
+        <label class="field">¿Cómo te saludamos?<input data-act="prof-greet" value="${esc(P.greet)}" placeholder="ej. maestra Ana, profe Carlos"></label>
+      </div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <label class="btn white small">📷 Subir foto o personaje<input type="file" accept="image/*" data-act="prof-photo" hidden></label>
+      ${P.photo ? `<button class="btn white small" data-act="prof-photo-clear">Quitar foto</button>` : ""}
+    </div>
+  </div>`;
+}
+
 function rulesCard() {
   const r = RULES;
   return `<div class="panel box">
@@ -1345,7 +1383,7 @@ function viewSetup() {
       <td>${g.components.length > 1 ? `<button class="x-btn" data-act="del-comp" data-i="${i}">🗑️</button>` : ""}</td></tr>`).join("");
   const missing = EXTRA_COMP_CHOICES.filter((x) => !compByKey(g, x.key));
   return `
-  <div class="strip two">
+  <div class="strip two setup-grid">
     <div class="panel box">
       <h2>⚖️ Porcentajes de ${esc(g.name)}</h2>
       <p class="hint">Estos valores se usan en todos los periodos de este grupo.</p>
@@ -1387,6 +1425,7 @@ function viewSetup() {
       </div>
       <p class="hint">¿Cómo se calcula? En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La nota del periodo es la suma de los aportes.</p>
     </div>
+    ${profileCard()}
     ${rulesCard()}
   </div>`;
 }
@@ -1477,6 +1516,7 @@ function onViewClick(e) {
   const act = el.dataset.act;
   const g = G();
   const fn = {
+    "prof-photo-clear"() { S.profile.photo = null; save(); render(); toast("Listo, se usa la caricatura original"); },
     "new-group"() { groupModal(Number(el.dataset.ciclo)); },
     goto() { e.preventDefault(); S.ui.view = el.dataset.view; save(); render(); },
     "add-activity"() { activityModal(null, el.dataset.comp); },
@@ -1674,6 +1714,20 @@ function onViewInput(e) {
 
 function onViewChange(e) {
   const el = e.target, act = el.dataset.act, g = G();
+  if (act === "prof-title" || act === "prof-intro" || act === "prof-greet") {
+    S.profile[act.slice(5)] = el.value.trim() || DEFAULT_PROFILE[act.slice(5)]; save(); applyProfile(); toast("Guardado ✓"); return;
+  }
+  if (act === "prof-photo" && el.files[0]) {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 600 / Math.max(img.width, img.height));
+      const cv = document.createElement("canvas"); cv.width = Math.round(img.width * k); cv.height = Math.round(img.height * k);
+      cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height);
+      S.profile.photo = cv.toDataURL("image/png"); save(); render(); toast("Foto guardada 📷");
+      URL.revokeObjectURL(img.src);
+    };
+    img.src = URL.createObjectURL(el.files[0]); el.value = ""; return;
+  }
   if (act === "att-date" && el.value) { S.ui.attDate = el.value; S.ui.attMonth = el.value.slice(0, 7); save(); render(); return; }
   if (act === "fee-kind") {
     const f = g.fees.find((x) => x.id === S.ui.feeId);
@@ -2032,7 +2086,7 @@ function exportDoc(groups) {
   const css = `body{font-family:Calibri,Arial,sans-serif;font-size:11pt}h1{font-size:20pt;color:#c8261c}h2{font-size:15pt;margin-top:18pt}
     table{border-collapse:collapse;width:100%;margin:6pt 0}th,td{border:1px solid #555;padding:3pt 5pt;text-align:center;font-size:9.5pt}
     th{background:#ffe68a}td.n{text-align:left}.log{border-left:3px solid #e0362a;padding-left:8pt;margin:4pt 0}`;
-  let body = `<h1>Bitácora de la Maestra ${esc(S.teacher)}</h1><p>Curso lectivo ${S.year} · generado el ${new Date().toLocaleDateString("es-CR")}</p>`;
+  let body = `<h1>${esc(S.profile.title)}</h1><p>Curso lectivo ${S.year} · generado el ${new Date().toLocaleDateString("es-CR")}</p>`;
   for (const g of groups) {
     body += `<h2>Grupo ${esc(g.name)} · ${gradeLabel(g)}</h2>`;
     body += `<p>Rubros: ${g.components.map((c) => `${esc(c.name)} ${c.weight}%`).join(" · ")}</p>`;

@@ -145,7 +145,7 @@ const MAESTRA_HTML = `<div class="w-svg" role="button" title="Tocame y te digo q
 
 /* Silvia acompañante: se queda quieta en una esquina (sin caminar, para no cansar la vista).
    Saluda una vez al entrar y, si hay pendientes, avisa uno cada pocos minutos. Tocarla muestra el siguiente. */
-const Walker = (() => {
+window.Walker = (() => {
   let el, fig, bubble, textEl, goBtn;
   let timer = null, every = null, idx = 0, started = false, current = null;
   const PAUSE = 180000; // un aviso cada 3 minutos como máximo
@@ -222,6 +222,12 @@ const Walker = (() => {
     toggle() { enabled = !enabled; localStorage.setItem("silvia-walker", enabled ? "1" : "0"); if (started) el.classList.toggle("hidden", !enabled); if (!enabled) hideBubble(); return enabled; },
     get enabled() { return enabled; },
     say(text) { talk({ text }); },
+    // foto o personaje del docente en lugar de la caricatura
+    setPhoto(url) {
+      if (!fig) return;
+      if (url) { if (fig.dataset.photo !== url) { fig.innerHTML = `<img class="w-photo" src="${url}" alt="">`; fig.dataset.photo = url; } }
+      else if (fig.dataset.photo) { fig.innerHTML = MAESTRA_HTML.replace(/^<div[^>]*>|<\/div>$/g, ""); delete fig.dataset.photo; }
+    },
   };
 })();
 
