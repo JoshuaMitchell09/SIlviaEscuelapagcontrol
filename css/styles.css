@@ -704,3 +704,25 @@ body:not(.in-app) .ai-fab,body:not(.in-app) .ai-panel{display:none!important}
   .ciclo-tabs{width:100%}
   .ciclo-b{flex:1;font-size:15px;padding:4px 6px}
 }
+
+/* ===== Canelo, el perrito compañero ===== */
+.walker{width:auto;display:flex;flex-direction:row-reverse;align-items:flex-end;gap:0}
+.walker .w-svg{flex:none}
+.pup{position:relative;width:78px;margin-left:-14px;pointer-events:auto;cursor:pointer;transform-origin:50% 100%}
+.pup-svg{width:100%;height:auto;display:block;overflow:visible}
+.pup-tail{transform-origin:32px 80px}
+.pup-ear{transform-origin:64px 18px}
+.pup-eye{transform-origin:85px 30px}
+.pup.wag .pup-tail{animation:pupWag .32s ease-in-out 6 alternate}
+.pup.wag .pup-ear{animation:pupEar .64s ease-in-out 3 alternate}
+.pup.blink .pup-eye{transform:scaleY(.12)}
+.pup.hop{animation:pupHop .45s cubic-bezier(.3,1.6,.5,1)}
+@keyframes pupWag{from{transform:rotate(-14deg)}to{transform:rotate(16deg)}}
+@keyframes pupEar{from{transform:rotate(0)}to{transform:rotate(-10deg)}}
+@keyframes pupHop{40%{transform:translateY(-14px)}}
+.pup-say{position:absolute;right:-6px;top:-22px;font-family:var(--title);font-size:16px;background:#fff;border:2px solid var(--ink);border-radius:10px;padding:0 6px;opacity:0;pointer-events:none}
+.pup.hop .pup-say{animation:pupSay 1.1s ease-out}
+@keyframes pupSay{10%,70%{opacity:1;transform:translateY(-4px)}100%{opacity:0}}
+@media (max-width:760px){.pup{width:54px;margin-left:-10px}}
+@media (prefers-reduced-motion: reduce){.pup.blink .pup-eye{transform:none}}
+.pup{width:90px}@media (max-width:760px){.pup{width:58px}}

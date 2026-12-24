@@ -97,6 +97,44 @@ function buildScene() {
 }
 
 /* ---------------- Silvia caminante (su caricatura recortada en dos capas) ---------------- */
+/* Canelo: perrito original estilo tira cómica (color caramelo, orejas cafés, parche en el ojo y pañoleta). */
+const PUP_SVG = `
+<svg class="pup-svg" viewBox="0 0 120 110" aria-hidden="true">
+  <ellipse cx="58" cy="104" rx="38" ry="5" fill="#00000022"/>
+  <g class="pup-body">
+    <!-- cola -->
+    <g class="pup-tail"><path d="M30 84 C14 80 10 64 18 56 C20 66 26 72 34 74" fill="#d9a066" stroke="#2b2b2b" stroke-width="2.5" stroke-linejoin="round"/></g>
+    <!-- cuerpo sentado -->
+    <path d="M30 98 C24 78 32 60 52 56 C72 52 84 66 84 82 L84 98 Z" fill="#d9a066" stroke="#2b2b2b" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M44 74 q6 -6 14 -2" fill="none" stroke="#b98149" stroke-width="2" stroke-linecap="round"/>
+    <!-- patas -->
+    <path d="M62 98 L62 80 M74 98 L74 80" stroke="#2b2b2b" stroke-width="2.5"/>
+    <ellipse cx="64" cy="99" rx="8" ry="4" fill="#f3d2a2" stroke="#2b2b2b" stroke-width="2.2"/>
+    <ellipse cx="78" cy="99" rx="8" ry="4" fill="#f3d2a2" stroke="#2b2b2b" stroke-width="2.2"/>
+    <ellipse cx="38" cy="99" rx="9" ry="4.5" fill="#d9a066" stroke="#2b2b2b" stroke-width="2.2"/>
+    <!-- pañoleta -->
+    <path d="M54 54 L88 52 L74 70 Z" fill="#4fb3bf" stroke="#2b2b2b" stroke-width="2.2" stroke-linejoin="round"/>
+    <circle cx="72" cy="58" r="1.6" fill="#fff"/><circle cx="78" cy="56" r="1.6" fill="#fff"/>
+    <!-- cabeza -->
+    <g class="pup-head">
+      <g class="pup-ear-back"><path d="M58 22 C48 22 44 36 48 48 C52 46 56 38 60 30 Z" fill="#8a5a34" stroke="#2b2b2b" stroke-width="2.2" stroke-linejoin="round"/></g>
+      <path d="M56 30 C56 14 72 8 86 12 C98 16 104 28 100 40 C108 40 112 46 108 52 C102 58 90 56 82 54 C70 56 58 50 56 40 Z" fill="#d9a066" stroke="#2b2b2b" stroke-width="2.5" stroke-linejoin="round"/>
+      <path d="M86 40 C96 38 108 42 108 50 C104 56 92 56 84 52 Z" fill="#f3d2a2" stroke="#2b2b2b" stroke-width="2" stroke-linejoin="round"/>
+      <ellipse cx="106" cy="45" rx="4.5" ry="3.5" fill="#3b2416"/>
+      <circle cx="105" cy="44" r="1.1" fill="#fff"/>
+      <path d="M92 53 q5 4 10 1" fill="none" stroke="#2b2b2b" stroke-width="2" stroke-linecap="round"/>
+      <path d="M95 55 q2 6 6 2 q-1 -3 -6 -2" fill="#ff8b9a" stroke="#2b2b2b" stroke-width="1.5"/>
+      <!-- parche y ojo -->
+      <ellipse cx="84" cy="30" rx="9" ry="8" fill="#b9773f"/>
+      <g class="pup-eye"><ellipse cx="85" cy="30" rx="3.4" ry="4.2" fill="#2b2b2b"/><circle cx="86.2" cy="28.4" r="1.2" fill="#fff"/></g>
+      <path d="M79 21 q6 -4 12 0" fill="none" stroke="#2b2b2b" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="96" cy="48" r="0" />
+      <g class="pup-ear"><path d="M66 16 C58 14 54 24 56 36 C62 38 68 30 70 22 Z" fill="#8a5a34" stroke="#2b2b2b" stroke-width="2.2" stroke-linejoin="round"/></g>
+      <path d="M72 12 q2 -6 6 -4" fill="none" stroke="#2b2b2b" stroke-width="2" stroke-linecap="round"/>
+    </g>
+  </g>
+</svg>`;
+
 const MAESTRA_HTML = `<div class="w-svg" role="button" title="Tocame y te digo qué falta">
   <div class="maestra">
     <img class="cuerpo" src="assets/maestra-cuerpo.png" alt="Maestra Silvia" draggable="false">
@@ -118,10 +156,20 @@ const Walker = (() => {
     el = document.createElement("div");
     el.id = "walker";
     el.className = "walker hidden";
-    el.innerHTML = `<div class="w-bubble hidden"><button class="w-x" title="Cerrar">✕</button><div class="w-text"></div>
+    el.innerHTML = `<div class="pup" role="button" title="Canelo · tocalo">${PUP_SVG}<span class="pup-say">¡Guau!</span></div><div class="w-bubble hidden"><button class="w-x" title="Cerrar">✕</button><div class="w-text"></div>
       <div class="w-actions"><button class="btn small w-go hidden">Ir ➜</button><button class="btn small white w-next">Otro</button></div></div>${MAESTRA_HTML}`;
     document.body.appendChild(el);
     fig = el.querySelector(".w-svg");
+    // Canelo: mueve la cola y parpadea de vez en cuando; si lo tocan, ladra
+    const pup = el.querySelector(".pup");
+    const wag = () => { pup.classList.remove("wag"); void pup.offsetWidth; pup.classList.add("wag"); };
+    pup.addEventListener("click", () => {
+      Sounds.play("bark"); wag();
+      pup.classList.remove("hop"); void pup.offsetWidth; pup.classList.add("hop");
+    });
+    setInterval(() => { if (!document.hidden) wag(); }, 14000);
+    setInterval(() => { if (!document.hidden) { pup.classList.add("blink"); setTimeout(() => pup.classList.remove("blink"), 220); } }, 5200);
+    setTimeout(wag, 1500);
     bubble = el.querySelector(".w-bubble");
     textEl = el.querySelector(".w-text");
     goBtn = el.querySelector(".w-go");

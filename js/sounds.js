@@ -57,6 +57,11 @@ const Sounds = (() => {
     ok() { tone(784, 0, 0.12, { vol: 0.12 }); tone(1047, 0.1, 0.18, { vol: 0.12 }); },
     oops() { tone(330, 0, 0.18, { type: "square", vol: 0.06, slide: -120 }); },
     // trino de pajarito
+    // ladrido corto y simpático (sonido original)
+    bark() {
+      tone(520, 0, 0.12, { type: "square", vol: 0.07, slide: -220 });
+      tone(560, 0.17, 0.12, { type: "square", vol: 0.07, slide: -240 });
+    },
     tweet() {
       [0, 0.12, 0.24].forEach((t) => tone(2200, t, 0.08, { type: "sine", vol: 0.08, slide: 900 }));
     },
