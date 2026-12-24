@@ -65,6 +65,7 @@ function newGroup(name = "Mi grupo") {
     nat: { name: RULES.pruebaNacional6?.name || "Prueba nacional", weight: RULES.pruebaNacional6?.peso ?? 40 }, // solo cuenta en 6° grado
     natScores: {}, // natScores[studentId] = nota 0–100 o "E" (eximido)
     fees: [], // cuotas: {id, name, amount, due, note, pays: {studentId: {paid, kind}}}
+    attendance: {}, // asistencia diaria: { "AAAA-MM-DD": { studentId: "P" | "AI" | "AJ" | "T" | "TL" } }
   };
 }
 
@@ -83,6 +84,7 @@ const BUILTIN_RULES = {
   periodos: DEFAULT_PERIODS, componentesPrimaria: COMP_PRESETS,
   componentesPorCiclo: { 1: COMP_PRESETS, 2: COMP_PRESETS }, // Primer ciclo (1°-3°) y Segundo ciclo (4°-6°)
   pruebaNacional6: { name: "Prueba nacional", peso: 40 }, eximir: { nota: 90, articulo: "Artículo 49" },
+  asistencia: { articulo: "Artículo 37", base: 5, tramos: [{ hasta: 10, puntos: 5 }, { hasta: 20, puntos: 4 }, { hasta: 30, puntos: 3 }, { hasta: 40, puntos: 2 }, { hasta: 50, puntos: 1 }], resto: 0, tardiaMenos10: 0.5, tardiaMas10: 1, justificadasCuentan: false, minimoAmpliacion: 80 },
   notaMinima: null, pendienteConfirmar: [], novedades: [], fuentes: [],
 };
 let RULES = BUILTIN_RULES;
@@ -140,7 +142,7 @@ function migrate(d) {
   s.groups.forEach((g) => {
     g.components ||= COMP_PRESETS.map((c) => ({ ...c }));
     g.students ||= []; g.activities ||= []; g.scores ||= {}; g.log ||= [];
-    g.nat ||= { name: "Prueba nacional", weight: 40 }; g.natScores ||= {}; g.fees ||= [];
+    g.nat ||= { name: "Prueba nacional", weight: 40 }; g.natScores ||= {}; g.fees ||= []; g.attendance ||= {};
     g.students.forEach((st) => { st.exempt ||= {}; });
     if (g.grade === undefined) g.grade = null;
   });
@@ -239,6 +241,44 @@ function compExempt(g, studentId, bim, compKey) {
 }
 const natExempt = (g, studentId) => !!stById(g, studentId)?.exempt?.nat || isEx(g.natScores[studentId]);
 /** Porcentaje logrado (0–100) en un componente para un estudiante en un periodo. null si no hay notas. */
+/* ---------------- asistencia (art. 37, Reglamento 45509-MEP) ----------------
+   Se cuentan las lecciones (días con lista) y las ausencias y llegadas tardías injustificadas.
+   Las ausencias justificadas no rebajan. La tabla de tramos viene de data/reglas-mep.json. */
+const ATT = {
+  P: { label: "Presente", icon: "✅", short: "P" },
+  AI: { label: "Ausencia injustificada", icon: "❌", short: "AI" },
+  AJ: { label: "Ausencia justificada", icon: "📝", short: "AJ" },
+  T: { label: "Llegada tardía (menos de 10 min)", icon: "⏰", short: "T" },
+  TL: { label: "Llegada tardía (más de 10 min)", icon: "⏰+", short: "T+" },
+};
+function periodOfDate(d) {
+  const i = S.periods.findIndex((p) => p.start && p.end && d >= p.start && d <= p.end);
+  return i >= 0 ? i + 1 : null;
+}
+const attRules = () => RULES.asistencia || BUILTIN_RULES.asistencia;
+const hasAttendance = (g, bim) => Object.keys(g.attendance || {}).some((d) => periodOfDate(d) === bim);
+function attPoints(pctUnj) {
+  const a = attRules();
+  for (const t of a.tramos) if (pctUnj < t.hasta) return t.puntos;
+  return a.resto ?? 0;
+}
+/** Resumen de asistencia de un estudiante en un periodo (bim = null para todo el año). */
+function attStats(g, sid, bim) {
+  const a = attRules();
+  let days = 0, ai = 0, aj = 0, t = 0, tl = 0;
+  for (const [d, marks] of Object.entries(g.attendance || {})) {
+    if (bim && periodOfDate(d) !== bim) continue;
+    const v = marks[sid]; if (!v) continue;
+    days++;
+    if (v === "AI") ai++; else if (v === "AJ") aj++; else if (v === "T") t++; else if (v === "TL") tl++;
+  }
+  const unj = ai + t * (a.tardiaMenos10 ?? 0.5) + tl * (a.tardiaMas10 ?? 1) + (a.justificadasCuentan ? aj : 0);
+  const pctUnj = days ? (unj / days) * 100 : null;
+  const pts = days ? attPoints(pctUnj) : null;
+  const present = days ? ((days - ai - aj) / days) * 100 : null;
+  return { days, ai, aj, t, tl, unj, pctUnj, pts, present, base: a.base || 5 };
+}
+
 const isRubric = (a) => a.type === "rubrica";
 const RUBRIC = { 0: "No entregó", 1: "Inicial", 2: "Intermedio", 3: "Avanzado" };
 
@@ -247,6 +287,11 @@ const RUBRIC = { 0: "No entregó", 1: "Inicial", 2: "Intermedio", 3: "Avanzado" 
  *  - Lo demás: puntos obtenidos ÷ puntos posibles (las tareas con rúbrica valen 3 puntos: 1 Inicial, 2 Intermedio, 3 Avanzado).
  *  excludeId: deja fuera una actividad (se usa para la regla de eximición). */
 function compPercent(g, studentId, bim, compKey, excludeId) {
+  // Asistencia: se llena sola con la lista diaria
+  if (compKey === "asi" && hasAttendance(g, bim)) {
+    const st = attStats(g, studentId, bim);
+    return st.days ? (st.pts / st.base) * 100 : null;
+  }
   const acts = g.activities.filter((a) => a.bim === bim && a.comp === compKey && a.id !== excludeId);
   const byValor = acts.some((a) => Number(a.valor) > 0);
   let top = 0, den = 0, any = false;
@@ -507,6 +552,10 @@ function getReminders() {
     if (f.due < t) out.push({ pri: 1, text: `💰 Ya venció “${f.name}” (${g.name}): ${tt.debtors > 1 ? `${tt.debtors} estudiantes deben` : "1 estudiante debe"} ${money(tt.owed)}.`, go });
     else if (daysBetween(t, f.due) <= 3) out.push({ pri: 2, text: `💰 “${f.name}” vence el ${f.due}: faltan ${tt.debtors} por pagar.`, go });
   }
+  const wd = new Date().getDay();
+  if (wd >= 1 && wd <= 5 && periodOfDate(t)) for (const g of S.groups) {
+    if (g.students.length && !g.attendance?.[t]) out.push({ pri: 0, text: `📋 Todavía no pasaste lista hoy en ${g.name}.`, go: { view: "attendance", groupId: g.id } });
+  }
   const hasData = S.groups.some((g) => g.students.length);
   if (hasData && (!S.lastBackup || daysBetween(S.lastBackup.slice(0, 10), t) >= 7))
     out.push({ pri: 2, text: "💾 Hace rato no hacés un respaldo. ¡Descargá el .txt o el Excel!", go: { view: "files" } });
@@ -584,7 +633,7 @@ function renderChrome() {
 function render() {
   renderChrome();
   const v = $("#view");
-  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders, fees: viewFees };
+  const views = { grades: viewGrades, students: viewStudents, setup: viewSetup, log: viewLog, files: viewFiles, reminders: viewReminders, fees: viewFees, attendance: viewAttendance };
   v.innerHTML = (views[S.ui.view] || viewGrades)();
   afterRender();
 }
@@ -633,8 +682,14 @@ function viewGrades() {
 
   let h1 = `<tr><th class="name" rowspan="2">Estudiante</th>`;
   let h2 = `<tr>`;
+  const attMode = hasAttendance(g, bim);
   for (const c of comps) {
     const acts = actsBy[c.key];
+    if (c.key === "asi" && attMode) {
+      h1 += `<th class="comp blk ${compClass(c.key)}" colspan="5">${esc(c.name)} · ${fmt(c.weight)}% <span class="mx">(de la lista diaria)</span></th>`;
+      h2 += `<th class="act-h sumh">Días</th><th class="act-h sumh">Aus.<br>injust.</th><th class="act-h sumh">Aus.<br>just.</th><th class="act-h sumh">Nota</th><th class="act-h sumh pcth">%<br><span class="mx">de ${fmt(c.weight)}%</span></th>`;
+      continue;
+    }
     const hasRub = acts.some(isRubric);
     const span = acts.length + 1 + (hasRub ? 3 : 2); // actividades + botón + resumen
     h1 += `<th class="comp blk ${compClass(c.key)}" colspan="${span}">${esc(c.name)} · ${fmt(c.weight)}%</th>`;
@@ -653,6 +708,10 @@ function viewGrades() {
     const exList = Object.keys(s.exempt || {}).filter((k) => k.startsWith(bim + ":"));
     let r = `<tr data-sid="${s.id}"><td class="name">${esc(s.name)}${exList.length ? ' <span class="ex-badge" title="Tiene eximiciones">EX</span>' : ""}</td>`;
     for (const c of comps) {
+      if (c.key === "asi" && attMode) {
+        r += `<td class="calc sumc" data-calc="asi:days">—</td><td class="calc sumc" data-calc="asi:ai">—</td><td class="calc sumc" data-calc="asi:aj">—</td><td class="calc sumc" data-calc="asi:nota">—</td><td class="calc sumc pct" data-calc="asi:pct">—</td>`;
+        continue;
+      }
       const flagged = s.exempt?.[`${bim}:${c.key}`];
       for (const a of actsBy[c.key]) {
         const v = g.scores[a.id]?.[s.id];
@@ -707,6 +766,10 @@ function refreshCalcs() {
       const p = res.parts[c.key];
       const set = (k, html) => { const el = $(`[data-calc="${c.key}:${k}"]`, tr); if (el) el.innerHTML = html; };
       if (p.exempt) { set("pts", "—"); set("nota", '<span class="ex-badge">Eximido</span>'); set("pct", "—"); continue; }
+      if (c.key === "asi" && hasAttendance(g, bim)) {
+        const at = attStats(g, sid, bim);
+        set("days", at.days || "—"); set("ai", at.days ? fmt(at.ai + at.t * 0.5 + at.tl, 1) : "—"); set("aj", at.days ? at.aj : "—");
+      }
       const rp = rubricPts(g, sid, bim, c.key);
       set("pts", rp.max ? `${fmt(rp.got)} de ${fmt(rp.max)}` : "—");
       set("nota", p.percent === null ? "—" : fmt(p.percent, 1));
@@ -1158,6 +1221,94 @@ function rulesCard() {
 }
 
 /* =====================================================================
+   VISTA: ASISTENCIA (pasar lista)
+   ===================================================================== */
+const dayName = (d) => new Date(d + "T12:00").toLocaleDateString("es-CR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+const addDays = (d, n) => { const x = new Date(d + "T12:00"); x.setDate(x.getDate() + n); return new Date(x - x.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+
+function viewAttendance() {
+  const g = G();
+  const d = S.ui.attDate || today();
+  if (!g.students.length) return emptyCard("pose-teacher", "Primero agregá a los estudiantes para pasar lista.", `<button class="btn" data-act="goto" data-view="students">🧒 Agregar estudiantes</button>`);
+  const marks = g.attendance[d] || {};
+  const per = periodOfDate(d);
+  const dow = new Date(d + "T12:00").getDay();
+  const students = [...g.students].sort(sortByName);
+  const counts = Object.keys(ATT).map((k) => [k, students.filter((s) => marks[s.id] === k).length]);
+  const missing = students.filter((s) => !marks[s.id]).length;
+  const bimSum = per || S.ui.bim || 1;
+  const a = attRules();
+
+  const rows = students.map((s, i) => {
+    const st = attStats(g, s.id, bimSum);
+    return `<li class="att-row ${marks[s.id] ? "done m-" + marks[s.id] : ""}">
+      <span class="att-n">${i + 1}.</span><span class="att-name">${esc(s.name)}<br><span class="hint">${st.days ? `${st.ai} AI · ${st.aj} AJ · ${st.t + st.tl} T · asistencia ${fmt(st.pts)}/${st.base}` : "sin registros en este periodo"}</span></span>
+      <span class="att-btns">${Object.entries(ATT).map(([k, v]) => `<button class="att-b b-${k} ${marks[s.id] === k ? "on" : ""}" data-act="att" data-sid="${s.id}" data-code="${k}" title="${v.label}">${v.icon}<small>${v.short}</small></button>`).join("")}</span>
+    </li>`;
+  }).join("");
+
+  // calendario del mes
+  const m = S.ui.attMonth || d.slice(0, 7);
+  const first = new Date(m + "-01T12:00");
+  const startDow = (first.getDay() + 6) % 7; // lunes primero
+  const daysIn = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  let cal = ["L", "K", "M", "J", "V", "S", "D"].map((x) => `<span class="cal-h">${x}</span>`).join("") + "<span></span>".repeat(startDow);
+  for (let i = 1; i <= daysIn; i++) {
+    const ds = `${m}-${String(i).padStart(2, "0")}`;
+    const mk = g.attendance[ds];
+    const abs = mk ? Object.values(mk).filter((v) => v === "AI" || v === "AJ").length : 0;
+    const wd = new Date(ds + "T12:00").getDay();
+    cal += `<button class="cal-d ${ds === d ? "sel" : ""} ${ds === today() ? "hoy" : ""} ${mk ? "tomada" : ""} ${wd === 0 || wd === 6 ? "fin" : ""} ${periodOfDate(ds) ? "" : "fuera"}" data-act="att-pick" data-date="${ds}" title="${mk ? `Lista tomada${abs ? ` · ${abs} ausente(s)` : ""}` : ""}">${i}${mk ? `<i>${abs || "✓"}</i>` : ""}</button>`;
+  }
+  const monthLabel = first.toLocaleDateString("es-CR", { month: "long", year: "numeric" });
+
+  // resumen del periodo
+  const sumRows = students.map((s) => {
+    const st = attStats(g, s.id, bimSum);
+    const low = st.days && st.present < (a.minimoAmpliacion ?? 80);
+    return `<tr><td class="name">${esc(s.name)}</td><td>${st.days || "—"}</td><td>${st.days ? st.ai : "—"}</td><td>${st.days ? st.aj : "—"}</td><td>${st.days ? st.t + st.tl : "—"}</td>
+      <td>${st.days ? fmt(st.pctUnj, 1) + "%" : "—"}</td><td><b>${st.days ? `${fmt(st.pts)} de ${st.base}` : "—"}</b></td><td>${low ? `<span class="pill fail" title="Para pruebas de ampliación se pide al menos ${a.minimoAmpliacion}% de asistencia">${fmt(st.present, 0)}%</span>` : st.days ? fmt(st.present, 0) + "%" : "—"}</td></tr>`;
+  }).join("");
+
+  return `
+  <div class="strip">
+    <div class="att-grid">
+      <div class="strip">
+      <div class="panel box">
+        <h2>📋 Pasar lista · ${esc(g.name)}</h2>
+        <div class="row att-date">
+          <button class="btn white small" data-act="att-day" data-n="-1" title="Día anterior">◀</button>
+          <input type="date" data-act="att-date" value="${d}">
+          <button class="btn white small" data-act="att-day" data-n="1" title="Día siguiente">▶</button>
+          ${d !== today() ? `<button class="btn small" data-act="att-today">Hoy</button>` : ""}
+        </div>
+        <p class="att-day-label"><b>${esc(dayName(d))}</b> · ${per ? perName(per) : `<span class="total-bad">fuera de los periodos del curso</span>`}${dow === 0 || dow === 6 ? ' · <span class="total-bad">fin de semana</span>' : ""}</p>
+        <div class="row">
+          <button class="btn green" data-act="att-all">✅ Todos presentes${missing && missing < students.length ? ` (los ${missing} sin marcar)` : ""}</button>
+          ${Object.keys(marks).length ? `<button class="btn white small" data-act="att-clear">Borrar la lista de este día</button>` : ""}
+        </div>
+        <p class="hint">${counts.filter(([, n]) => n).map(([k, n]) => `${ATT[k].icon} ${ATT[k].label}: <b>${n}</b>`).join(" · ") || "Todavía no pasaste lista este día."}${missing && Object.keys(marks).length ? ` · sin marcar: <b>${missing}</b>` : ""}</p>
+      </div>
+      <div class="panel box">
+        <ul class="att-list">${rows}</ul>
+        <p class="hint">✅ Presente · ❌ Ausencia injustificada · 📝 Ausencia justificada (no rebaja) · ⏰ Tardía de menos de 10 min (media ausencia) · ⏰+ Tardía de más de 10 min (una ausencia).</p>
+      </div>
+      </div>
+      <div class="panel box att-cal">
+        <div class="row"><button class="btn white small" data-act="att-month" data-n="-1">◀</button><h3 class="cal-title">${esc(monthLabel)}</h3><button class="btn white small" data-act="att-month" data-n="1">▶</button></div>
+        <div class="cal">${cal}</div>
+        <p class="hint">Verde: lista tomada (el número es la cantidad de ausentes). Tocá un día para verlo o corregirlo.</p>
+      </div>
+    </div>
+    <div class="panel box">
+      <h3>Resumen del ${perLow(bimSum)}</h3>
+      <div class="table-wrap"><table class="grades"><thead><tr><th class="name">Estudiante</th><th>Días</th><th>Aus. injust.</th><th>Aus. just.</th><th>Tardías</th><th>% ausencias injust.</th><th>Asistencia</th><th>% asistió</th></tr></thead><tbody>${sumRows}</tbody></table></div>
+      <p class="hint">Según el ${esc(a.articulo || "artículo 37")} del reglamento: ${a.tramos.map((t, i) => `${i ? `${a.tramos[i - 1].hasta}%` : "0%"} a menos de ${t.hasta}% de ausencias injustificadas = ${t.puntos}%`).join("; ")}; ${a.tramos[a.tramos.length - 1].hasta}% o más = ${a.resto ?? 0}%. Las ausencias justificadas no rebajan. Esto llena solo el rubro Asistencia en Calificaciones.</p>
+    </div>
+  </div>`;
+}
+
+/* =====================================================================
    VISTA: PORCENTAJES
    ===================================================================== */
 function viewSetup() {
@@ -1389,6 +1540,29 @@ function onViewClick(e) {
       const f = { id: uid(), name, amount: amount ?? 0, due: $("#feeDue").value, note: $("#feeNote").value.trim(), pays: {} };
       g.fees.push(f); S.ui.feeId = f.id; save(); render(); toast("Cuota creada 💰");
     },
+    att() {
+      const d = S.ui.attDate || today();
+      g.attendance[d] ||= {};
+      const cur = g.attendance[d][el.dataset.sid];
+      if (cur === el.dataset.code) delete g.attendance[d][el.dataset.sid]; else g.attendance[d][el.dataset.sid] = el.dataset.code;
+      if (!Object.keys(g.attendance[d]).length) delete g.attendance[d];
+      save(); const y = window.scrollY; render(); window.scrollTo(0, y); Sounds.play("pop");
+    },
+    "att-all"() {
+      const d = S.ui.attDate || today();
+      g.attendance[d] ||= {};
+      g.students.forEach((st) => { if (!g.attendance[d][st.id]) g.attendance[d][st.id] = "P"; });
+      save(); render(); toast("Lista lista ✅ Marcá solo a quien faltó");
+    },
+    "att-clear"() { const d = S.ui.attDate || today(); confirmModal(`¿Borrar la lista del ${dayName(d)}?`, () => { delete g.attendance[d]; save(); render(); }); },
+    "att-day"() { S.ui.attDate = addDays(S.ui.attDate || today(), +el.dataset.n); S.ui.attMonth = S.ui.attDate.slice(0, 7); save(); render(); },
+    "att-today"() { S.ui.attDate = today(); S.ui.attMonth = today().slice(0, 7); save(); render(); },
+    "att-pick"() { S.ui.attDate = el.dataset.date; save(); render(); },
+    "att-month"() {
+      const [y, mo] = (S.ui.attMonth || today().slice(0, 7)).split("-").map(Number);
+      const dt = new Date(y, mo - 1 + Number(el.dataset.n), 1);
+      S.ui.attMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`; save(); render();
+    },
     "pick-fee"() { S.ui.feeId = el.dataset.id; save(); render(); },
     "edit-fee"() { feeModal(g.fees.find((f) => f.id === el.dataset.id)); },
     "del-fee"() {
@@ -1475,6 +1649,7 @@ function onViewInput(e) {
 
 function onViewChange(e) {
   const el = e.target, act = el.dataset.act, g = G();
+  if (act === "att-date" && el.value) { S.ui.attDate = el.value; S.ui.attMonth = el.value.slice(0, 7); save(); render(); return; }
   if (act === "fee-kind") {
     const f = g.fees.find((x) => x.id === S.ui.feeId);
     if (f) { f.pays[el.dataset.sid] = { ...(f.pays[el.dataset.sid] || {}), kind: el.checked }; save(); render(); if (el.checked) toast("Trajo el material 📦"); }
@@ -1657,6 +1832,19 @@ function exportXlsx() {
     const an = uniqueSheet(wb, `Anual - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31));
     XLSX.utils.book_append_sheet(wb, ws, an);
     meta.push([an, 0, g.id, "", 0]);
+    // asistencia
+    const dates = Object.keys(g.attendance || {}).sort();
+    if (dates.length) {
+      const ah = ["Estudiante", ...dates, ...Array.from({ length: S.bimestres }, (_, i) => `Asistencia ${perShort(i + 1)} (de 5)`), "Aus. injust. (año)", "Aus. just. (año)", "Tardías (año)"];
+      const ar = [...g.students].sort(sortByName).map((st) => {
+        const y = attStats(g, st.id, null);
+        return [st.name, ...dates.map((d) => (g.attendance[d][st.id] ? ATT[g.attendance[d][st.id]].short : "")),
+          ...Array.from({ length: S.bimestres }, (_, i) => { const x = attStats(g, st.id, i + 1); return x.days ? x.pts : ""; }), y.ai, y.aj, y.t + y.tl];
+      });
+      const aws = XLSX.utils.aoa_to_sheet([ah, ...ar]);
+      aws["!cols"] = [{ wch: 30 }, ...dates.map(() => ({ wch: 11 })), ...ah.slice(dates.length + 1).map(() => ({ wch: 16 }))];
+      XLSX.utils.book_append_sheet(wb, aws, uniqueSheet(wb, `Asistencia - ${g.name}`.replace(/[\\/?*[\]:]/g, "-").slice(0, 31)));
+    }
     // cuotas
     if (g.fees.length) {
       const fh = ["Estudiante", ...g.fees.map((f) => `${f.name} (₡${f.amount})`), "Debe en total"];
@@ -1711,7 +1899,7 @@ function importSpreadsheet(file) {
       }
       let changed = 0, newSt = 0, newAct = 0, sheetsUsed = 0;
       for (const name of wb.SheetNames) {
-        if (name === "_no_tocar") continue;
+        if (name === "_no_tocar" || /^Asistencia/i.test(name)) continue;
         if (/^Cuotas/i.test(name)) {
           const g = S.groups.find((x) => x.id === meta[name]?.groupId) || S.groups.find((x) => normName(`Cuotas - ${x.name}`.slice(0, 31)) === normName(name));
           if (!g) continue;
@@ -1835,6 +2023,14 @@ function exportDoc(groups) {
         <td>${fmt(fg.avg)}</td>${six ? `<td>${fmt(fg.prueba)}</td>` : ""}<td><b>${fmt(fg.final)}</b></td><td>${condition(fg).replace(/^\S+\s/, "")}</td></tr>`;
     });
     body += `</table>`;
+    if (Object.keys(g.attendance || {}).length) {
+      body += `<h3>Asistencia</h3><table><tr><th>Estudiante</th>${Array.from({ length: S.bimestres }, (_, i) => `<th>${perName(i + 1)}</th>`).join("")}<th>Aus. injust.</th><th>Aus. just.</th><th>Tardías</th></tr>`;
+      [...g.students].sort(sortByName).forEach((st) => {
+        const y = attStats(g, st.id, null);
+        body += `<tr><td class="n">${esc(st.name)}</td>${Array.from({ length: S.bimestres }, (_, i) => { const x = attStats(g, st.id, i + 1); return `<td>${x.days ? `${fmt(x.pts)} de ${x.base} (${x.days} días)` : "—"}</td>`; }).join("")}<td>${y.ai}</td><td>${y.aj}</td><td>${y.t + y.tl}</td></tr>`;
+      });
+      body += `</table>`;
+    }
     const exs = g.students.filter((st) => Object.keys(st.exempt || {}).length);
     if (exs.length) body += `<h3>Eximidos</h3><ul>${exs.map((st) => `<li><b>${esc(st.name)}</b>: ${Object.keys(st.exempt).map((k) => esc(exemptLabel(g, k))).join(", ")}${st.exemptNote ? ` — ${esc(st.exemptNote)}` : ""}</li>`).join("")}</ul>`;
     if (g.fees.length) {

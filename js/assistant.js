@@ -5,7 +5,7 @@
    los datos guardados en este navegador.
    ===================================================================== */
 const Help = (() => {
-  const VIEWS = { grades: "Calificaciones", students: "Estudiantes", setup: "Porcentajes", log: "Bitácora", reminders: "Recordatorios", fees: "Cuotas", files: "Archivos" };
+  const VIEWS = { attendance: "Asistencia", grades: "Calificaciones", students: "Estudiantes", setup: "Porcentajes", log: "Bitácora", reminders: "Recordatorios", fees: "Cuotas", files: "Archivos" };
 
   /* ---------------- manual: temas, palabras clave y respuesta ---------------- */
   const TOPICS = [
@@ -29,6 +29,8 @@ const Help = (() => {
       a: "Las tareas se califican con rúbrica: **1 Inicial, 2 Intermedio, 3 Avanzado** (0 si no la entregó). Cada tarea vale 3 puntos; la página suma los puntos (ej. 6 de 9), saca la nota y el % del rubro Tareas. Creá cada tarea con ＋ en Tareas y elegí el nivel de cada estudiante. [[ir:grades]]" },
     { t: "Primer y Segundo ciclo", k: ["ciclo", "primer ciclo", "segundo ciclo", "1 a 3", "4 a 6"],
       a: "Los grupos se dividen por ciclo según el grado: **Primer ciclo** (1°, 2° y 3°) y **Segundo ciclo** (4°, 5° y 6°). Cada grupo usa los porcentajes del MEP de su ciclo. El grado se elige al crear el grupo o en **Porcentajes**. [[ir:setup]]" },
+    { t: "Pasar lista y asistencia", k: ["asistencia", "lista", "ausencia", "ausente", "falto", "falta", "justificada", "injustificada", "tardia", "llego tarde"],
+      a: () => { const at = RULES.asistencia || {}; return "En **Asistencia** (📋) pasás lista cada día: tocá **Todos presentes** y después marcá a quien faltó: ❌ ausencia injustificada, 📝 justificada, ⏰ tardía de menos de 10 min (media ausencia) o ⏰+ de más de 10 min. El calendario muestra los días con lista tomada. El rubro **Asistencia** de Calificaciones se llena solo (" + (at.articulo || "art. 37") + "): con menos de 10% de ausencias injustificadas tiene el 5% completo y baja por tramos. Las justificadas no rebajan. [[ir:attendance]]"; } },
     { t: "Cómo se calcula la nota", k: ["calcula", "como se saca", "formula", "por que tiene esa nota", "nota del periodo"],
       a: "En cada rubro se suman los puntos obtenidos y se dividen entre los puntos posibles. Ese porcentaje se multiplica por el peso del rubro. La **nota del periodo** es la suma de esos aportes y la **anual** es el promedio de los periodos. [[ir:setup]]" },
     { t: "Nota mínima para aprobar", k: ["nota minima", "aprobar con", "70", "minimo", "aprobado"],

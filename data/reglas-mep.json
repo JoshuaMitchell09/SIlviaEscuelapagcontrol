@@ -47,7 +47,8 @@
   "pendienteConfirmar": [
     "Nota mínima para aprobar en primaria (las fuentes no coinciden).",
     "Qué nota se registra en la prueba de la que el estudiante se exime.",
-    "Si en Primer ciclo (1° a 3°) y Segundo ciclo (4° a 6°) se usan porcentajes distintos: el Decreto 45509-MEP indica los mismos para asignaturas básicas."
+    "Si en Primer ciclo (1° a 3°) y Segundo ciclo (4° a 6°) se usan porcentajes distintos: el Decreto 45509-MEP indica los mismos para asignaturas básicas.",
+    "Asistencia: el valor con 50% o más de ausencias injustificadas (se usa 0%)."
   ],
   "novedades": [
     {
@@ -126,5 +127,36 @@
         "weight": 5
       }
     ]
+  },
+  "asistencia": {
+    "articulo": "Artículo 37",
+    "base": 5,
+    "tramos": [
+      {
+        "hasta": 10,
+        "puntos": 5
+      },
+      {
+        "hasta": 20,
+        "puntos": 4
+      },
+      {
+        "hasta": 30,
+        "puntos": 3
+      },
+      {
+        "hasta": 40,
+        "puntos": 2
+      },
+      {
+        "hasta": 50,
+        "puntos": 1
+      }
+    ],
+    "resto": 0,
+    "tardiaMenos10": 0.5,
+    "tardiaMas10": 1,
+    "justificadasCuentan": false,
+    "minimoAmpliacion": 80
   }
 }
